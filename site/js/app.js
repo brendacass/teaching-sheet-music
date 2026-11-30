@@ -13,6 +13,22 @@ const store = {
   set(k, v) { try { localStorage.setItem(k, v); } catch { /* storage unavailable */ } },
 };
 
+// iPad/iPhone Safari delivers a much quieter raw mic signal when voice processing
+// is off, and iPadOS has no input-gain setting, so start those devices boosted.
+const isAppleMobile = /iPad|iPhone|iPod/.test(navigator.userAgent)
+  || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const DEFAULT_BOOST_DB = isAppleMobile ? 18 : 0;
+
+function boostDb() {
+  const v = Number(store.get('micBoostDb', DEFAULT_BOOST_DB));
+  return Number.isFinite(v) ? v : DEFAULT_BOOST_DB;
+}
+
+function showBoost(db) {
+  $('diag-boost').value = db;
+  $('diag-boost-val').textContent = `+${db} dB`;
+}
+
 const state = {
   midi: null,
   title: '',
@@ -251,7 +267,8 @@ function updateDiagnostics({ rawFreq, clarity = 0, rms = 0, muted }) {
   let msg, kind = 'bad';
   if (muted) { msg = 'Paused while the reference note plays.'; kind = ''; }
   else if (rms < 0.0005) msg = 'No sound is reaching the app. Check the browser’s microphone permission and which input device is selected.';
-  else if (rms < 0.004) msg = 'Very quiet. Play louder, move closer, or turn up the microphone input level.';
+  else if (rms < 0.004) msg = 'Very quiet. Play louder, move closer, or raise “Mic boost” below.';
+  else if (rms > 0.7) msg = 'Very loud — lower “Mic boost” if notes are misread.';
   else if (clarity < 0.85) msg = 'Sound detected, but no clear pitch (noise or talking?). Hold a steady note.';
   else { msg = '✓ Clear pitch detected.'; kind = 'good'; }
   const status = $('diag-status');
@@ -293,6 +310,7 @@ async function toggleMic() {
     return;
   }
   const mic = new MicListener({ onFrame, onOnset: handleNote });
+  mic.setBoostDb(boostDb());
   try {
     await mic.start();
   } catch (e) {
@@ -360,6 +378,13 @@ function wire() {
     if (state.session) state.session.ignoreOctave = e.target.checked;
   });
   $('mic-btn').addEventListener('click', toggleMic);
+  showBoost(boostDb());
+  $('diag-boost').addEventListener('input', (e) => {
+    const db = Number(e.target.value);
+    store.set('micBoostDb', String(db));
+    showBoost(db);
+    state.mic?.setBoostDb(db);
+  });
   $('midi-btn').addEventListener('click', toggleMidi);
   $('hear-btn').addEventListener('click', hearNote);
   $('skip-btn').addEventListener('click', () => { state.session?.skip(); state.played = null; setFeedback(''); render(); });
