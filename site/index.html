@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sheet Music Tutor</title>
+  <meta name="description" content="Load a MIDI melody, play it on your instrument, and see each note you play beside the note on the staff, with fingering charts.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Music&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <h1>Sheet Music Tutor</h1>
+    <p class="tagline">Play the highlighted note. Each note you play shows up beside it.</p>
+  </header>
+
+  <main>
+    <section class="panel controls" aria-label="Setup">
+      <label>Song
+        <select id="song-select"></select>
+      </label>
+      <label class="file-label">…or open a MIDI file
+        <input id="file-input" type="file" accept=".mid,.midi,audio/midi,audio/x-midi">
+      </label>
+      <label>Track
+        <select id="track-select"></select>
+      </label>
+      <label>Instrument
+        <select id="instrument-select"></select>
+      </label>
+      <div class="octave">
+        <span>Octave</span>
+        <button id="oct-down" type="button" aria-label="Octave down">−</button>
+        <output id="oct-value">0</output>
+        <button id="oct-up" type="button" aria-label="Octave up">+</button>
+      </div>
+      <label class="check"><input id="ignore-octave" type="checkbox"> Accept any octave</label>
+    </section>
+
+    <section class="panel input-bar" aria-label="Input">
+      <button id="mic-btn" type="button" class="primary">🎤 Start listening</button>
+      <button id="midi-btn" type="button">🎹 Use MIDI keyboard</button>
+      <span id="input-status" class="muted">Not listening. With Piano selected you can also click the on-screen keys.</span>
+    </section>
+
+    <section class="panel staff-panel" aria-label="Sheet music">
+      <div class="song-head">
+        <h2 id="song-title">—</h2>
+        <span id="song-info" class="muted"></span>
+      </div>
+      <div id="staff-scroll" class="staff-scroll"></div>
+      <div class="transport">
+        <button id="back-btn" type="button">◀ Back</button>
+        <button id="hear-btn" type="button">🔊 Hear note</button>
+        <button id="skip-btn" type="button">Skip ▶</button>
+        <button id="restart-btn" type="button">↺ Restart</button>
+        <span id="progress" class="muted"></span>
+      </div>
+    </section>
+
+    <div class="lower">
+      <section class="panel readout" aria-label="Your playing" aria-live="polite">
+        <div class="readout-row">
+          <div>
+            <div class="readout-label">Play</div>
+            <div id="expected-name" class="readout-note">—</div>
+            <div id="expected-sub" class="muted small"></div>
+          </div>
+          <div>
+            <div class="readout-label">You played</div>
+            <div id="played-name" class="readout-note">—</div>
+            <div id="played-sub" class="muted small"></div>
+          </div>
+        </div>
+        <div class="tuner" aria-hidden="true">
+          <div class="tuner-scale"><span>♭</span><span>in tune</span><span>♯</span></div>
+          <div class="tuner-track"><div id="tuner-needle" class="tuner-needle"></div></div>
+        </div>
+        <div id="live-name" class="muted small">Hearing: —</div>
+        <div id="feedback" class="feedback"></div>
+      </section>
+
+      <section class="panel fingering-panel" aria-label="Fingering">
+        <div class="readout-label">Fingering — <span id="fingering-title"></span></div>
+        <div id="fingering"></div>
+        <div id="fingering-caption" class="muted small"></div>
+      </section>
+    </div>
+  </main>
+
+  <footer class="muted small">
+    Runs entirely in your browser; audio never leaves your device.
+    <a href="https://github.com/brendacass/teaching-sheet-music">Source</a>
+  </footer>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
