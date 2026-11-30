@@ -58,6 +58,23 @@
         <button id="restart-btn" type="button">↺ Restart</button>
         <span id="progress" class="muted"></span>
       </div>
+      <div class="transport playalong" aria-label="Play along">
+        <button id="play-btn" type="button" class="primary">▶ Play along</button>
+        <label>Speed
+          <select id="speed-select">
+            <option value="0.5">50%</option>
+            <option value="0.6">60%</option>
+            <option value="0.7">70%</option>
+            <option value="0.8">80%</option>
+            <option value="0.9">90%</option>
+            <option value="1" selected>100%</option>
+          </select>
+        </label>
+        <label class="check"><input id="backing-on" type="checkbox" checked> Backing parts</label>
+        <label class="check"><input id="guide-on" type="checkbox"> Melody guide</label>
+        <label class="check"><input id="click-on" type="checkbox" checked> Click</label>
+        <span id="play-hint" class="muted small"></span>
+      </div>
     </section>
 
     <div class="lower">
@@ -93,6 +110,9 @@
             <label for="diag-boost">Mic boost</label>
             <input id="diag-boost" type="range" min="0" max="36" step="3" value="0">
             <span id="diag-boost-val" class="num">0 dB</span>
+            <label for="diag-delay" title="How long after you play a note the app hears it. Raise it if notes are marked early or lead the beat; lower it if they are marked late.">Mic timing delay</label>
+            <input id="diag-delay" type="range" min="0" max="300" step="10" value="100">
+            <span id="diag-delay-val" class="num">100 ms</span>
           </div>
           <div id="diag-status" class="small diag-status">Press “Start listening” to test your microphone.</div>
           <div id="diag-device" class="muted small"></div>

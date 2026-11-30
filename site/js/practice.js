@@ -1,6 +1,12 @@
 // Practice-session state machine: which note is expected, what was played,
 // and whether to advance. No DOM dependencies.
 
+/** Does a played pitch satisfy the target pitch (optionally in any octave)? */
+export function pitchMatches(midi, target, ignoreOctave = false) {
+  if (ignoreOctave) return ((midi - target) % 12 + 12) % 12 === 0;
+  return midi === target;
+}
+
 export class PracticeSession {
   /**
    * @param {{sounding:number}[]} notes  notes in order; `sounding` is the pitch the player must produce
@@ -22,8 +28,7 @@ export class PracticeSession {
   get expected() { return this.done ? null : this.notes[this.index]; }
 
   matches(midi, target) {
-    if (this.ignoreOctave) return ((midi - target) % 12 + 12) % 12 === 0;
-    return midi === target;
+    return pitchMatches(midi, target, this.ignoreOctave);
   }
 
   /**

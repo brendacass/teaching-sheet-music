@@ -92,6 +92,9 @@ button:disabled { opacity: 0.5; cursor: default; }
   scroll-behavior: smooth;
 }
 .transport { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.transport.playalong { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); gap: 8px 16px; }
+.transport label { display: flex; align-items: center; gap: 6px; font-size: 0.85rem; color: var(--muted); }
+.transport label.check { color: var(--ink); }
 
 /* Staff SVG */
 svg.staff { display: block; }
@@ -113,7 +116,10 @@ svg.staff { display: block; }
 .note.corrected ellipse:not(.hollow), .note.corrected .flag { fill: var(--warn); }
 .note.corrected ellipse.hollow { stroke: var(--warn); }
 .note.corrected .stem { stroke: var(--warn); }
-.note.skipped { opacity: 0.4; }
+.note.skipped, .note.missed { opacity: 0.4; }
+.note.wrong ellipse:not(.hollow), .note.wrong .flag { fill: var(--bad); }
+.note.wrong ellipse.hollow { stroke: var(--bad); }
+.note.wrong .stem { stroke: var(--bad); }
 .label { font-size: 13px; font-weight: 600; text-anchor: middle; fill: var(--muted); }
 .expected-label { fill: var(--accent); }
 .played ellipse, .played .accidental { opacity: 0.9; }

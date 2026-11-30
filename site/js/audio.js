@@ -10,6 +10,9 @@ function audioContext() {
   return ctx;
 }
 
+/** The shared AudioContext (created, and resumed if suspended, on first use). */
+export function getAudioContext() { return audioContext(); }
+
 /**
  * Listens to the microphone and reports per-frame pitch plus discrete onsets.
  * onFrame({ midi, cents, freq, rms }) fires every animation frame while listening.

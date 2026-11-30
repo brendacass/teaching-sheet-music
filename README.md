@@ -4,6 +4,7 @@ A web app that loads sheet music defined in Midi, listens for your playing, show
 ## Features
 
 - **MIDI in, notation out.** Load a bundled song or open any `.mid` file. The app splits the file into parts (one per instrument/channel, so single-track files with several instruments work too), picks the part that looks most like a melody (you can choose another from the Part menu), reduces it to a single line, and draws it on a staff with clef, key signature, time signature, bar lines, and accidentals that follow bar rules.
+- **Play along with the band.** Press **▶ Play along** and the song runs at tempo after a one-bar count-in: the other parts of the MIDI file play as backing (each with a synth voice matched to its General MIDI instrument), the staff follows along, and every note is judged on pitch *and* timing (on time, early or late). Choose a slower speed (50–100%) to practise, and optionally turn on a click or a melody guide that plays your own part. With a microphone, **use headphones** so it doesn't hear the backing.
 - **Listens to you play.** It detects pitch from the microphone with the YIN algorithm, or reads note-ons from a Web MIDI keyboard. When Piano is selected you can also click the on-screen keys.
 - **Shows what you played next to what was written.** The note you played appears as a red ghost note beside the highlighted note, with a "too high", "too low" or "wrong octave" hint and a cents tuner. A correct note turns green and the app moves to the next one.
 - **Fingering charts** for piano (key highlight), soprano recorder (baroque fingering), B♭ trumpet (valves), B♭ clarinet (Boehm/French system, E3–C6 written), guitar, and 5-string banjo in open G (gDGBD). For guitar and banjo it shows string and fret, preferring open strings and low frets.
@@ -27,7 +28,7 @@ Browsers only allow microphone access on `localhost` or HTTPS, and GitHub Pages 
 npm test             # node --test, no dependencies
 ```
 
-The tests cover MIDI parsing (running status, velocity-0 note-offs, chords), notation (staff positions, key signatures, transposition, bar-scoped accidentals), pitch detection on synthetic tones, the onset tracker, practice-session logic, and fingering-chart coverage.
+The tests cover MIDI parsing (running status, velocity-0 note-offs, chords), part splitting and melody extraction for multi-instrument files, tempo maps and play-along timing judgement, notation (staff positions, key signatures, transposition, bar-scoped accidentals), pitch detection on synthetic tones, the onset tracker, practice-session logic, and fingering-chart coverage.
 
 ## Deploying to GitHub Pages
 
@@ -45,7 +46,10 @@ The tests cover MIDI parsing (running status, velocity-0 note-offs, chords), not
 | `site/js/gm.js` | General MIDI instrument names |
 | `site/js/music.js` | Spelling, staff positions, key signatures, durations, notation model |
 | `site/js/pitch.js` | YIN pitch detection and onset tracking |
-| `site/js/practice.js` | Practice-session state and auto octave |
+| `site/js/practice.js` | Step-by-step practice session and auto octave |
+| `site/js/playalong.js` | Timed play-along session: judges pitch and timing against a clock |
+| `site/js/timing.js` | Tempo map (ticks to seconds, with tempo changes) and beat grid |
+| `site/js/backing.js` | Web Audio synth and look-ahead scheduler for backing parts and click |
 | `site/js/instruments.js` | Instrument ranges, transpositions and fingering tables |
 | `site/js/staff.js`, `fingering.js` | SVG rendering |
 | `site/js/audio.js` | Microphone, Web MIDI and reference-tone playback |
@@ -54,6 +58,8 @@ The tests cover MIDI parsing (running status, velocity-0 note-offs, chords), not
 ## Known limitations (first pass)
 
 - Single melody line only. Rests aren't drawn, eighth notes use flags rather than beams, and the first time and key signature apply to the whole song.
+- Play-along timing on a microphone depends on the device: the app can't know how long the signal takes to reach it, so it assumes 100 ms, adjustable under *Microphone check → Mic timing delay*. If notes are marked early, raise it; if late, lower it. A MIDI keyboard needs no adjustment. Bluetooth headphones add delay the app can only partly detect.
+- Backing is a simple built-in synth, and drum parts (channel 10) are not played. A tempo map is honoured, but only the first time signature is used for the count-in and click.
 - Pitch detection is monophonic. Repeated notes on the mic need a clear re-articulation (a gap or a tongued restart).
 - Get a teacher to check the recorder chart (baroque fingering), especially the cross-fingered chromatic notes in the upper register.
 - The clarinet chart shows one standard fingering per note, through C6 (no altissimo). Where alternatives exist, such as left or right pinky keys, the fork B3/F♯5, or E♭4/B♭5 with the side key, it picks one. Have a clarinet teacher confirm those choices.
