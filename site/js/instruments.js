@@ -87,22 +87,42 @@ export const CLARINET_KEY_NAMES = {
   RAb: 'right pinky A♭/E♭ key',
 };
 
-// Guitar open strings (sounding pitch), low E to high E. Guitar is written an octave higher.
+// Fretted instruments. Strings are listed from the bottom line of tab to the top
+// (lowest-pitched course first). `midi` is the open string's sounding pitch;
+// `startFret` > 0 marks a short string that begins partway up the neck (banjo 5th string).
+// Both guitar and banjo are written an octave above sounding pitch.
 export const GUITAR_STRINGS = [
-  { name: 'E', midi: 40 }, { name: 'A', midi: 45 }, { name: 'D', midi: 50 },
-  { name: 'G', midi: 55 }, { name: 'B', midi: 59 }, { name: 'e', midi: 64 },
+  { label: 'E', name: 'low E', midi: 40 }, { label: 'A', name: 'A', midi: 45 },
+  { label: 'D', name: 'D', midi: 50 }, { label: 'G', name: 'G', midi: 55 },
+  { label: 'B', name: 'B', midi: 59 }, { label: 'e', name: 'high e', midi: 64 },
 ];
-const GUITAR_MAX_FRET = 15;
+// 5-string banjo, open G tuning (gDGBD).
+export const BANJO_STRINGS = [
+  { label: '5 g', name: '5th (g)', midi: 67, startFret: 5 },
+  { label: '4 D', name: '4th (D)', midi: 50 },
+  { label: '3 G', name: '3rd (G)', midi: 55 },
+  { label: '2 B', name: '2nd (B)', midi: 59 },
+  { label: '1 D', name: '1st (D)', midi: 62 },
+];
+const MAX_FRET = 15;
 
-/** All (string, fret) positions for a sounding pitch, lowest fret first. */
-export function guitarPositions(sounding) {
+/**
+ * All positions for a sounding pitch, easiest first (open strings, then lowest fret;
+ * ties go to the higher string). Frets are numbered from the nut, so the banjo's
+ * open 5th string is { fret: 5, open: true }.
+ */
+export function frettedPositions(strings, sounding) {
   const out = [];
-  GUITAR_STRINGS.forEach((s, string) => {
-    const fret = sounding - s.midi;
-    if (fret >= 0 && fret <= GUITAR_MAX_FRET) out.push({ string, fret });
+  strings.forEach((s, string) => {
+    const start = s.startFret || 0;
+    const fret = sounding - s.midi + start;
+    if (fret >= start && fret <= MAX_FRET) out.push({ string, fret, open: fret === start });
   });
-  return out.sort((a, b) => a.fret - b.fret || b.string - a.string);
+  const cost = (p) => (p.open ? 0 : p.fret);
+  return out.sort((a, b) => cost(a) - cost(b) || b.string - a.string);
 }
+
+export const guitarPositions = (sounding) => frettedPositions(GUITAR_STRINGS, sounding);
 
 export const INSTRUMENTS = {
   piano: {
@@ -145,7 +165,18 @@ export const INSTRUMENTS = {
     clefs: ['treble'],
     fingering: (written) => {
       const positions = guitarPositions(written - 12);
-      return positions.length ? { kind: 'guitar', positions } : null;
+      return positions.length ? { kind: 'fretted', strings: GUITAR_STRINGS, positions } : null;
+    },
+  },
+  banjo: {
+    id: 'banjo',
+    name: 'Banjo (5-string, open G)',
+    writtenOffset: -12,
+    range: [62, 89],
+    clefs: ['treble'],
+    fingering: (written) => {
+      const positions = frettedPositions(BANJO_STRINGS, written - 12);
+      return positions.length ? { kind: 'fretted', strings: BANJO_STRINGS, positions } : null;
     },
   },
 };

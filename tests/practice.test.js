@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { PracticeSession, autoOctaveShift } from '../site/js/practice.js';
-import { INSTRUMENTS, guitarPositions } from '../site/js/instruments.js';
+import { INSTRUMENTS, guitarPositions, frettedPositions, BANJO_STRINGS } from '../site/js/instruments.js';
 
 test('session advances only on the right note', () => {
   const s = new PracticeSession([{ sounding: 60 }, { sounding: 64 }]);
@@ -43,9 +43,9 @@ test('every note in each fingering chart range has a fingering', () => {
 });
 
 test('guitar prefers first-position / open strings', () => {
-  assert.deepEqual(guitarPositions(59)[0], { string: 4, fret: 0 }); // B3 = open B
-  assert.deepEqual(guitarPositions(60)[0], { string: 4, fret: 1 }); // C4 = B string fret 1
-  assert.deepEqual(guitarPositions(40)[0], { string: 0, fret: 0 }); // low E
+  assert.deepEqual(guitarPositions(59)[0], { string: 4, fret: 0, open: true }); // B3 = open B
+  assert.deepEqual(guitarPositions(60)[0], { string: 4, fret: 1, open: false }); // C4 = B string fret 1
+  assert.deepEqual(guitarPositions(40)[0], { string: 0, fret: 0, open: true }); // low E
 });
 
 test('clarinet: clarion register is chalumeau a twelfth lower plus register key', () => {
@@ -59,4 +59,16 @@ test('clarinet: clarion register is chalumeau a twelfth lower plus register key'
   assert.deepEqual(clarinet.fingering(70).keys, ['A', 'R']); // throat B-flat
   assert.equal(clarinet.fingering(51), null);
   assert.equal(clarinet.writtenOffset, -2);
+});
+
+test('banjo: open G tuning and the short 5th string', () => {
+  const pos = (m) => frettedPositions(BANJO_STRINGS, m);
+  assert.deepEqual(pos(67)[0], { string: 0, fret: 5, open: true });  // g4 = open 5th string
+  assert.deepEqual(pos(68)[0], { string: 4, fret: 6, open: false }); // G#4: 1st string fret 6...
+  assert.ok(pos(68).some((p) => p.string === 0 && p.fret === 6));    // ...or 5th string fret 6
+  assert.ok(!pos(66).some((p) => p.string === 0));                   // 5th string can't go below g4
+  assert.deepEqual(pos(62)[0], { string: 4, fret: 0, open: true });  // D4 = open 1st
+  assert.deepEqual(pos(55)[0], { string: 2, fret: 0, open: true });  // G3 = open 3rd
+  assert.deepEqual(pos(52)[0], { string: 1, fret: 2, open: false }); // E3 = 4th string fret 2
+  assert.equal(INSTRUMENTS.banjo.fingering(61), null);               // below open 4th (written)
 });

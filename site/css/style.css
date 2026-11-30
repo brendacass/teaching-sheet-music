@@ -153,7 +153,8 @@ svg.fingering.piano { width: 100%; max-height: 140px; }
 svg.fingering.recorder { width: 120px; }
 svg.fingering.trumpet { width: 200px; }
 svg.fingering.clarinet { width: 175px; }
-svg.fingering.guitar { width: 100%; max-width: 360px; }
+svg.fingering.fretted { width: 100%; max-width: 360px; }
+.peg { fill: var(--staff); }
 .key.white { fill: #fdfcf9; stroke: var(--staff); stroke-width: 1; cursor: pointer; }
 .key.black { fill: #23211e; stroke: #23211e; cursor: pointer; }
 .key.active { fill: var(--accent); }
