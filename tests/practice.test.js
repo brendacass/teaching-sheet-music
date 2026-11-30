@@ -47,3 +47,16 @@ test('guitar prefers first-position / open strings', () => {
   assert.deepEqual(guitarPositions(60)[0], { string: 4, fret: 1 }); // C4 = B string fret 1
   assert.deepEqual(guitarPositions(40)[0], { string: 0, fret: 0 }); // low E
 });
+
+test('clarinet: clarion register is chalumeau a twelfth lower plus register key', () => {
+  const { clarinet } = INSTRUMENTS;
+  for (let w = 52; w <= 65; w++) {
+    const low = clarinet.fingering(w).keys;
+    const high = clarinet.fingering(w + 19).keys;
+    assert.deepEqual([...high].sort(), [...low, 'R'].sort(), `written ${w}`);
+  }
+  assert.deepEqual(clarinet.fingering(67).keys, []);       // open G
+  assert.deepEqual(clarinet.fingering(70).keys, ['A', 'R']); // throat B-flat
+  assert.equal(clarinet.fingering(51), null);
+  assert.equal(clarinet.writtenOffset, -2);
+});

@@ -6,7 +6,7 @@ A web app that loads sheet music defined in Midi, listens for your playing, show
 - **MIDI in, notation out.** Load a bundled song or open any `.mid` file. The app picks the track with the most notes (you can choose another), reduces it to a single melody line (highest note of each chord), and draws it on a staff with clef, key signature, time signature, bar lines, and accidentals that follow bar rules.
 - **Listens to you play.** It detects pitch from the microphone with the YIN algorithm, or reads note-ons from a Web MIDI keyboard. When Piano is selected you can also click the on-screen keys.
 - **Shows what you played next to what was written.** The note you played appears as a red ghost note beside the highlighted note, with a "too high", "too low" or "wrong octave" hint and a cents tuner. A correct note turns green and the app moves to the next one.
-- **Fingering charts** for piano (key highlight), soprano recorder (baroque fingering), B♭ trumpet (valves) and guitar (string and fret, first position preferred).
+- **Fingering charts** for piano (key highlight), soprano recorder (baroque fingering), B♭ trumpet (valves), B♭ clarinet (Boehm/French system, E3–C6 written) and guitar (string and fret, first position preferred).
 - **Transposing instruments are handled.** MIDI is treated as concert pitch. The staff shows the instrument's *written* pitch, e.g. a major 2nd up for trumpet with the key signature transposed, an octave down for recorder, and an octave up for guitar. An auto-octave shift fits the melody to the instrument's range, and you can adjust it with the Octave − / + buttons.
 - Everything runs client-side, so no audio leaves the browser.
 
@@ -55,3 +55,4 @@ The tests cover MIDI parsing (running status, velocity-0 note-offs, chords), not
 - Single melody line only. Rests aren't drawn, eighth notes use flags rather than beams, and the first time and key signature apply to the whole song.
 - Pitch detection is monophonic. Repeated notes on the mic need a clear re-articulation (a gap or a tongued restart).
 - Get a teacher to check the recorder chart (baroque fingering), especially the cross-fingered chromatic notes in the upper register.
+- The clarinet chart shows one standard fingering per note, through C6 (no altissimo). Where alternatives exist, such as left or right pinky keys, the fork B3/F♯5, or E♭4/B♭5 with the side key, it picks one. Have a clarinet teacher confirm those choices.

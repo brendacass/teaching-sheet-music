@@ -1,6 +1,6 @@
 // SVG diagrams for instrument fingerings.
 
-import { GUITAR_STRINGS } from './instruments.js';
+import { CLARINET_KEY_NAMES, GUITAR_STRINGS } from './instruments.js';
 import { noteName } from './music.js';
 
 const BLACK_KEYS = new Set([1, 3, 6, 8, 10]);
@@ -66,6 +66,50 @@ function recorder(holes) {
   };
 }
 
+function clarinet(keys) {
+  const on = new Set(keys);
+  const cls = (k) => `hole ${on.has(k) ? 'closed' : 'open'}`;
+  const key = (k, x, yy, w, h) => `<rect class="${cls(k)}" x="${x}" y="${yy}" width="${w}" height="${h}" rx="4"/>`;
+  const label = (x, yy, text, extra = '') => `<text class="hole-label ${extra}" x="${x}" y="${yy}">${text}</text>`;
+  const side = (x, yy, text) => `<text class="hole-label small start" x="${x}" y="${yy}">${text}</text>`;
+  const cx = 80;
+  let s = `<rect class="body" x="${cx - 20}" y="4" width="40" height="332" rx="14"/>`;
+  // Back of the instrument: register key and thumb hole, drawn to the left.
+  s += key('R', 12, 40, 18, 10) + label(21, 34, 'reg', 'small');
+  s += `<circle class="${cls('T')}" cx="21" cy="72" r="9"/>` + label(21, 95, 'thumb', 'small');
+  // Throat keys.
+  s += key('A', cx - 8, 14, 16, 9) + label(cx - 28, 22, 'A', 'small');
+  s += key('Gs', cx + 24, 30, 9, 18) + side(cx + 37, 43, 'G♯');
+  // Left hand.
+  [['1', 72], ['2', 106], ['3', 140]].forEach(([k, yy]) => {
+    s += `<circle class="${cls(k)}" cx="${cx}" cy="${yy}" r="10"/>` + label(cx - 30, yy + 4, k);
+  });
+  s += key('CsGs', cx + 24, 128, 7, 26) + side(cx + 37, 145, 'C♯/G♯');
+  // Left little-finger keys.
+  [['LE', 'E/B'], ['LF', 'F/C'], ['LFs', 'F♯/C♯']].forEach(([k, text], i) => {
+    s += key(k, 2, 150 + i * 18, 24, 13) + label(42, 160 + i * 18, text, 'small');
+  });
+  s += `<line class="divider" x1="${cx - 26}" x2="${cx + 26}" y1="192" y2="192"/>`;
+  // Right hand.
+  [['4', 214], ['5', 248], ['6', 282]].forEach(([k, yy]) => {
+    s += `<circle class="${cls(k)}" cx="${cx}" cy="${yy}" r="10"/>` + label(cx - 30, yy + 4, k);
+  });
+  s += key('EbBb', cx + 24, 200, 7, 26) + side(cx + 37, 217, 'E♭/B♭');
+  s += key('RAb', cx + 22, 304, 22, 13) + side(cx + 50, 314, 'A♭/E♭');
+  s += label(24, 120, 'LH', 'small') + label(24, 250, 'RH', 'small');
+
+  const holes = ['1', '2', '3', '4', '5', '6'].filter((k) => on.has(k));
+  const named = keys.filter((k) => CLARINET_KEY_NAMES[k] && k !== 'T').map((k) => CLARINET_KEY_NAMES[k]);
+  const parts = [];
+  if (on.has('T')) parts.push('thumb');
+  if (holes.length) parts.push(`${holes.length > 1 ? 'holes' : 'hole'} ${holes.join(' ')}`);
+  parts.push(...named);
+  return {
+    svg: `<svg class="fingering clarinet" viewBox="0 0 175 340" role="img" aria-label="Clarinet fingering">${s}</svg>`,
+    caption: parts.length ? `Press: ${parts.join(', ')}.` : 'Open G: no keys or holes.',
+  };
+}
+
 function trumpet(valves) {
   let s = '';
   [1, 2, 3].forEach((v, i) => {
@@ -128,6 +172,7 @@ export function renderFingering(fingering) {
   switch (fingering.kind) {
     case 'piano': return piano(fingering.key, true);
     case 'recorder': return recorder(fingering.holes);
+    case 'clarinet': return clarinet(fingering.keys);
     case 'trumpet': return trumpet(fingering.valves);
     case 'guitar': return guitar(fingering.positions);
     default: return { svg: '', caption: '' };

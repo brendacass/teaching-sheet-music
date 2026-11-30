@@ -4,15 +4,19 @@
  * Detect the fundamental frequency of a buffer using the YIN algorithm.
  * @param {Float32Array} buf
  * @param {number} sampleRate
- * @returns {{ freq: number|null, clarity: number, rms: number }}
+ * `freq` is set only when the signal is loud and periodic enough to trust.
+ * `rawFreq` is the best guess regardless (useful for diagnostics), and
+ * `clarity` (0..1) says how periodic the signal is.
+ * @returns {{ freq: number|null, rawFreq: number|null, clarity: number, rms: number }}
  */
 export function detectPitch(buf, sampleRate, opts = {}) {
-  const { threshold = 0.12, minFreq = 60, maxFreq = 2500, minRms = 0.01 } = opts;
+  const { threshold = 0.15, minFreq = 60, maxFreq = 2500, minRms = 0.004 } = opts;
   const n = buf.length;
   let sum = 0;
   for (let i = 0; i < n; i++) sum += buf[i] * buf[i];
   const rms = Math.sqrt(sum / n);
-  if (rms < minRms) return { freq: null, clarity: 0, rms };
+  const none = { freq: null, rawFreq: null, clarity: 0, rms };
+  if (rms < 0.0005) return none; // effectively silent; skip the work
 
   const maxTau = Math.min(Math.floor(sampleRate / minFreq), Math.floor(n / 2));
   const minTau = Math.max(2, Math.floor(sampleRate / maxFreq));
@@ -36,6 +40,7 @@ export function detectPitch(buf, sampleRate, opts = {}) {
   }
 
   // First dip below threshold, then walk to its local minimum.
+  // If nothing dips that low, fall back to the global minimum as a raw guess.
   let tau = -1;
   for (let t = minTau; t <= maxTau; t++) {
     if (d[t] < threshold) {
@@ -44,7 +49,11 @@ export function detectPitch(buf, sampleRate, opts = {}) {
       break;
     }
   }
-  if (tau === -1) return { freq: null, clarity: 0, rms };
+  const confident = tau !== -1;
+  if (!confident) {
+    tau = minTau;
+    for (let t = minTau + 1; t <= maxTau; t++) if (d[t] < d[tau]) tau = t;
+  }
 
   // Parabolic interpolation for sub-sample accuracy.
   let better = tau;
@@ -53,7 +62,9 @@ export function detectPitch(buf, sampleRate, opts = {}) {
     const denom = a + c - 2 * b;
     if (denom !== 0) better = tau + (a - c) / (2 * denom);
   }
-  return { freq: sampleRate / better, clarity: 1 - d[tau], rms };
+  const rawFreq = sampleRate / better;
+  const clarity = Math.max(0, 1 - d[tau]);
+  return { freq: confident && rms >= minRms ? rawFreq : null, rawFreq, clarity, rms };
 }
 
 /**

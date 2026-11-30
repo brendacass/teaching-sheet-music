@@ -152,6 +152,7 @@ svg.fingering { max-width: 100%; height: auto; }
 svg.fingering.piano { width: 100%; max-height: 140px; }
 svg.fingering.recorder { width: 120px; }
 svg.fingering.trumpet { width: 200px; }
+svg.fingering.clarinet { width: 175px; }
 svg.fingering.guitar { width: 100%; max-width: 360px; }
 .key.white { fill: #fdfcf9; stroke: var(--staff); stroke-width: 1; cursor: pointer; }
 .key.black { fill: #23211e; stroke: #23211e; cursor: pointer; }
@@ -165,6 +166,7 @@ svg.fingering.guitar { width: 100%; max-width: 360px; }
 .hole.open { fill: var(--panel); }
 .hole-label { font-size: 11px; text-anchor: middle; fill: var(--muted); }
 .hole-label.small { font-size: 9px; }
+.hole-label.start { text-anchor: start; }
 .divider { stroke: var(--line); stroke-dasharray: 3 3; }
 .valve-casing { fill: var(--bg); stroke: var(--staff); stroke-width: 1.5; }
 .valve { fill: var(--panel); stroke: var(--staff); stroke-width: 1.5; }
@@ -176,3 +178,20 @@ svg.fingering.guitar { width: 100%; max-width: 360px; }
 .finger-num { font-size: 11px; font-weight: 700; text-anchor: middle; fill: #fff; }
 
 .done-banner { margin-top: 8px; padding: 10px 12px; border-radius: 8px; background: var(--accent-soft); }
+
+/* Microphone diagnostics */
+.diag { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 8px; }
+.diag summary { cursor: pointer; font-weight: 600; font-size: 0.9rem; }
+.diag-grid {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) 4.5em;
+  gap: 6px 10px; align-items: center; margin: 10px 0 6px; font-size: 0.85rem;
+}
+.diag-grid .num { font-variant-numeric: tabular-nums; text-align: right; }
+.diag-grid .num.wide { grid-column: span 2; text-align: left; font-weight: 600; }
+.meter { height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; }
+.meter-fill { display: block; height: 100%; width: 0; background: var(--accent); transition: width 60ms linear; }
+.meter-fill.low { background: var(--warn); }
+.meter-fill.ok { background: var(--good); }
+.diag-status { margin-bottom: 2px; }
+.diag-status.good { color: var(--good); }
+.diag-status.bad { color: var(--bad); }
