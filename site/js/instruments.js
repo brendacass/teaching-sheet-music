@@ -44,6 +44,49 @@ const TRUMPET = {
   79: [], 80: [2, 3], 81: [1, 2], 82: [1], 83: [2], 84: [],
 };
 
+// B-flat clarinet, Boehm ("French") system, written pitch (sounds a major second lower).
+// Key names:
+//   T = left thumb hole, R = register key, A = A key, Gs = G# key (throat keys)
+//   1 2 3 = left-hand holes, CsGs = C#/G# sliver key (left hand)
+//   4 5 6 = right-hand holes, EbBb = E-flat/B-flat side key (right hand)
+//   LE / LF / LFs = left little-finger E/B, F/C, F#/C# keys
+//   RAb = right little-finger A-flat/E-flat key
+// The clarion register (B4-C6) is the chalumeau fingering a twelfth lower plus R.
+const CHALUMEAU = {
+  52: ['T', '1', '2', '3', '4', '5', '6', 'LE'],  // E3
+  53: ['T', '1', '2', '3', '4', '5', '6', 'LF'],  // F3
+  54: ['T', '1', '2', '3', '4', '5', '6', 'LFs'], // F#3
+  55: ['T', '1', '2', '3', '4', '5', '6'],        // G3
+  56: ['T', '1', '2', '3', '4', '5', '6', 'RAb'], // G#3
+  57: ['T', '1', '2', '3', '4', '5'],             // A3
+  58: ['T', '1', '2', '3', '4'],                  // A#3
+  59: ['T', '1', '2', '3', '5'],                  // B3 (fork)
+  60: ['T', '1', '2', '3'],                       // C4
+  61: ['T', '1', '2', '3', 'CsGs'],               // C#4
+  62: ['T', '1', '2'],                            // D4
+  63: ['T', '1', 'EbBb'],                         // D#4
+  64: ['T', '1'],                                 // E4
+  65: ['T'],                                      // F4
+};
+const CLARINET = {
+  ...CHALUMEAU,
+  66: ['1'],          // F#4
+  67: [],             // G4 (open G)
+  68: ['Gs'],         // G#4
+  69: ['A'],          // A4
+  70: ['A', 'R'],     // A#4 (throat B-flat)
+};
+for (const [w, keys] of Object.entries(CHALUMEAU)) {
+  CLARINET[Number(w) + 19] = ['R', ...keys]; // B4 .. C6
+}
+
+export const CLARINET_KEY_NAMES = {
+  T: 'thumb hole', R: 'register key', A: 'A key', Gs: 'G♯ key',
+  CsGs: 'C♯/G♯ sliver key', EbBb: 'E♭/B♭ side key',
+  LE: 'left pinky E/B key', LF: 'left pinky F/C key', LFs: 'left pinky F♯/C♯ key',
+  RAb: 'right pinky A♭/E♭ key',
+};
+
 // Guitar open strings (sounding pitch), low E to high E. Guitar is written an octave higher.
 export const GUITAR_STRINGS = [
   { name: 'E', midi: 40 }, { name: 'A', midi: 45 }, { name: 'D', midi: 50 },
@@ -85,6 +128,14 @@ export const INSTRUMENTS = {
     range: [54, 84],
     clefs: ['treble'],
     fingering: (written) => (TRUMPET[written] ? { kind: 'trumpet', valves: TRUMPET[written] } : null),
+  },
+  clarinet: {
+    id: 'clarinet',
+    name: 'Clarinet in B♭ (Boehm / French)',
+    writtenOffset: -2,
+    range: [52, 84],
+    clefs: ['treble'],
+    fingering: (written) => (CLARINET[written] ? { kind: 'clarinet', keys: CLARINET[written] } : null),
   },
   guitar: {
     id: 'guitar',

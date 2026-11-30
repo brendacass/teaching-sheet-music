@@ -152,6 +152,7 @@ svg.fingering { max-width: 100%; height: auto; }
 svg.fingering.piano { width: 100%; max-height: 140px; }
 svg.fingering.recorder { width: 120px; }
 svg.fingering.trumpet { width: 200px; }
+svg.fingering.clarinet { width: 175px; }
 svg.fingering.guitar { width: 100%; max-width: 360px; }
 .key.white { fill: #fdfcf9; stroke: var(--staff); stroke-width: 1; cursor: pointer; }
 .key.black { fill: #23211e; stroke: #23211e; cursor: pointer; }
@@ -165,6 +166,7 @@ svg.fingering.guitar { width: 100%; max-width: 360px; }
 .hole.open { fill: var(--panel); }
 .hole-label { font-size: 11px; text-anchor: middle; fill: var(--muted); }
 .hole-label.small { font-size: 9px; }
+.hole-label.start { text-anchor: start; }
 .divider { stroke: var(--line); stroke-dasharray: 3 3; }
 .valve-casing { fill: var(--bg); stroke: var(--staff); stroke-width: 1.5; }
 .valve { fill: var(--panel); stroke: var(--staff); stroke-width: 1.5; }
