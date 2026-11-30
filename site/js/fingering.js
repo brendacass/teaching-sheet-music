@@ -1,6 +1,6 @@
 // SVG diagrams for instrument fingerings.
 
-import { CLARINET_KEY_NAMES, GUITAR_STRINGS } from './instruments.js';
+import { CLARINET_KEY_NAMES } from './instruments.js';
 import { noteName } from './music.js';
 
 const BLACK_KEYS = new Set([1, 3, 6, 8, 10]);
@@ -127,39 +127,45 @@ function trumpet(valves) {
   };
 }
 
-function guitar(positions) {
+function fretted(strings, positions) {
   const best = positions[0];
-  const maxFret = Math.max(5, best.fret + 1);
-  const minFret = Math.max(0, maxFret - 5);
-  const fretW = 46, strGap = 18, left = 34, top = 16;
+  const n = strings.length;
+  // Show at least 5 frets, and enough to see where a short string (banjo 5th) begins.
+  const span = Math.max(5, ...strings.map((st) => (st.startFret || 0) + 1));
+  const maxFret = Math.max(span, best.open ? 0 : best.fret + 1);
+  const minFret = Math.max(0, maxFret - span);
+  const fretW = 46, strGap = 18, left = 40, top = 16;
   const frets = maxFret - minFret;
+  const fx = (f) => left + (f - minFret) * fretW; // x of a fret wire
+  const sy = (i) => top + (n - 1 - i) * strGap;   // lowest-listed string at the bottom
   let s = '';
-  GUITAR_STRINGS.forEach((st, i) => {
-    const sy = top + (5 - i) * strGap; // high e on top
-    s += `<line class="string" x1="${left}" x2="${left + frets * fretW}" y1="${sy}" y2="${sy}" style="stroke-width:${1 + (5 - i) * 0.3}"/>`;
-    s += `<text class="hole-label" x="${left - 22}" y="${sy + 4}">${st.name}</text>`;
-  });
   for (let f = 0; f <= frets; f++) {
-    const fx = left + f * fretW;
     const nut = f === 0 && minFret === 0;
-    s += `<line class="${nut ? 'nut' : 'fret'}" x1="${fx}" x2="${fx}" y1="${top}" y2="${top + 5 * strGap}"/>`;
-    if (f > 0) s += `<text class="hole-label small" x="${fx - fretW / 2}" y="${top + 5 * strGap + 20}">${minFret + f}</text>`;
+    s += `<line class="${nut ? 'nut' : 'fret'}" x1="${fx(minFret + f)}" x2="${fx(minFret + f)}" y1="${top}" y2="${sy(0)}"/>`;
+    if (f > 0) s += `<text class="hole-label small" x="${fx(minFret + f) - fretW / 2}" y="${sy(0) + 20}">${minFret + f}</text>`;
   }
-  const sy = top + (5 - best.string) * strGap;
-  if (best.fret === 0) {
-    s += `<circle class="hole open marker" cx="${left - 9}" cy="${sy}" r="6"/>`;
+  strings.forEach((st, i) => {
+    const start = Math.max(minFret, st.startFret || 0);
+    s += `<line class="string" x1="${fx(start)}" x2="${fx(maxFret)}" y1="${sy(i)}" y2="${sy(i)}" style="stroke-width:${1 + i * 0.25}"/>`;
+    if (st.startFret && st.startFret > minFret) {
+      s += `<circle class="peg" cx="${fx(st.startFret)}" cy="${sy(i)}" r="3"/>`;
+    }
+    s += `<text class="hole-label start" x="4" y="${sy(i) + 4}">${st.label}</text>`;
+  });
+  const st = strings[best.string];
+  if (best.open) {
+    const ox = st.startFret && st.startFret > minFret ? fx(st.startFret) - 10 : left - 9;
+    s += `<circle class="hole open marker" cx="${ox}" cy="${sy(best.string)}" r="6"/>`;
   } else {
-    const fx = left + (best.fret - minFret - 0.5) * fretW;
-    const finger = best.fret <= 4 ? best.fret : '';
-    s += `<circle class="hole closed marker" cx="${fx}" cy="${sy}" r="8"/>`;
-    if (finger) s += `<text class="finger-num" x="${fx}" y="${sy + 4}">${finger}</text>`;
+    const x = fx(best.fret) - fretW / 2;
+    s += `<circle class="hole closed marker" cx="${x}" cy="${sy(best.string)}" r="8"/>`;
+    if (best.fret <= 4) s += `<text class="finger-num" x="${x}" y="${sy(best.string) + 4}">${best.fret}</text>`;
   }
-  const str = GUITAR_STRINGS[best.string].name;
-  const where = best.fret === 0 ? `open ${str} string` : `${str} string, fret ${best.fret}`;
-  const alt = positions.slice(1, 3).map((p) => `${GUITAR_STRINGS[p.string].name} fret ${p.fret}`).join(', ');
+  const describe = (p) => (p.open ? `open ${strings[p.string].name} string` : `${strings[p.string].name} string, fret ${p.fret}`);
+  const alt = positions.slice(1, 3).map(describe).join('; ');
   return {
-    svg: `<svg class="fingering guitar" viewBox="0 0 ${left + frets * fretW + 10} ${top + 5 * strGap + 28}" role="img" aria-label="Guitar fretboard">${s}</svg>`,
-    caption: `Play ${where}.${alt ? ` Also: ${alt}.` : ''}`,
+    svg: `<svg class="fingering fretted" viewBox="0 0 ${fx(maxFret) + 10} ${sy(0) + 28}" role="img" aria-label="Fretboard">${s}</svg>`,
+    caption: `Play ${describe(best)}.${alt ? ` Also: ${alt}.` : ''}`,
   };
 }
 
@@ -174,7 +180,7 @@ export function renderFingering(fingering) {
     case 'recorder': return recorder(fingering.holes);
     case 'clarinet': return clarinet(fingering.keys);
     case 'trumpet': return trumpet(fingering.valves);
-    case 'guitar': return guitar(fingering.positions);
+    case 'fretted': return fretted(fingering.strings, fingering.positions);
     default: return { svg: '', caption: '' };
   }
 }
