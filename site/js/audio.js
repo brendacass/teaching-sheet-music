@@ -31,9 +31,14 @@ export class MicListener {
       audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
     });
     this.source = ac.createMediaStreamSource(this.stream);
+    // Software input gain: some devices (notably iPad/iPhone Safari with voice
+    // processing disabled) deliver a much quieter raw signal and offer no
+    // system-level mic gain control.
+    this.gain = ac.createGain();
+    this.gain.gain.value = this.boostLinear ?? 1;
     this.analyser = ac.createAnalyser();
     this.analyser.fftSize = 2048;
-    this.source.connect(this.analyser);
+    this.source.connect(this.gain).connect(this.analyser);
     this.buf = new Float32Array(this.analyser.fftSize);
     this.running = true;
     this.tracker.reset();
@@ -47,7 +52,14 @@ export class MicListener {
     this.running = false;
     if (this.stream) this.stream.getTracks().forEach((t) => t.stop());
     if (this.source) this.source.disconnect();
-    this.stream = this.source = this.analyser = null;
+    if (this.gain) this.gain.disconnect();
+    this.stream = this.source = this.gain = this.analyser = null;
+  }
+
+  /** Set software input boost in decibels (0 = unchanged). */
+  setBoostDb(db) {
+    this.boostLinear = 10 ** (db / 20);
+    if (this.gain) this.gain.gain.value = this.boostLinear;
   }
 
   /** Ignore input for a while (e.g. while the reference tone plays through speakers). */

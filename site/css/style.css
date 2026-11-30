@@ -189,6 +189,7 @@ svg.fingering.fretted { width: 100%; max-width: 360px; }
 }
 .diag-grid .num { font-variant-numeric: tabular-nums; text-align: right; }
 .diag-grid .num.wide { grid-column: span 2; text-align: left; font-weight: 600; }
+#diag-boost { width: 100%; margin: 0; }
 .meter { height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; }
 .meter-fill { display: block; height: 100%; width: 0; background: var(--accent); transition: width 60ms linear; }
 .meter-fill.low { background: var(--warn); }
