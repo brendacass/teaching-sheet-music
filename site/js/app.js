@@ -7,7 +7,7 @@ import { renderStaff } from './staff.js';
 import { renderFingering } from './fingering.js';
 import { INSTRUMENTS } from './instruments.js';
 import { PracticeSession, autoOctaveShift } from './practice.js';
-import { MicListener, MidiInput, playTone, getAudioContext } from './audio.js';
+import { MicListener, MidiInput, playTone, getAudioContext, unlockAudio, installAudioUnlock, audioState } from './audio.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -378,6 +378,7 @@ async function toggleMidi() {
 function hearNote() {
   const exp = state.session?.expected;
   if (!exp) return;
+  unlockAudio();
   const ms = playTone(exp.sounding);
   if (state.mic) state.mic.mute(ms + 150);
 }
@@ -401,7 +402,7 @@ const playClock = () => getAudioContext().currentTime - state.play.t0;
 
 function startPlay() {
   if (!state.midi || !state.notation || !state.melody.length || state.play) return;
-  const ac = getAudioContext();
+  const ac = unlockAudio(); // must happen inside the tap for iOS
   const { midi, meta } = state;
   const speed = Number($('speed-select').value) || 1;
   const tm = tempoMap(midi.tempos, midi.ppq);
@@ -448,6 +449,12 @@ function startPlay() {
   $('play-hint').textContent = state.mic && events.length
     ? 'Tip: wear headphones, or the microphone will hear the backing as well as you.'
     : '';
+  // If the browser is still holding sound back a moment later, say so rather than playing silently.
+  setTimeout(() => {
+    if (state.play && audioState() !== 'running') {
+      $('play-hint').textContent = 'The browser is blocking sound. Tap Stop, then Play along again. On an iPad, also check the silent switch and volume.';
+    }
+  }, 800);
   setFeedback('');
   updatePlayUi();
   render();
@@ -600,6 +607,7 @@ function wire() {
     const key = e.target.closest('[data-midi]');
     if (!key) return;
     const midi = Number(key.dataset.midi);
+    unlockAudio();
     playTone(midi, 0.5);
     if (state.mic) state.mic.mute(650);
     handleNote(midi + state.instrument.writtenOffset);
@@ -608,6 +616,7 @@ function wire() {
   if (!MidiInput.supported) $('midi-btn').disabled = true;
 }
 
+installAudioUnlock();
 initInstrumentSelect();
 wire();
 initPlayControls();
