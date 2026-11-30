@@ -3,7 +3,7 @@ A web app that loads sheet music defined in Midi, listens for your playing, show
 
 ## Features
 
-- **MIDI in, notation out.** Load a bundled song or open any `.mid` file. The app picks the track with the most notes (you can choose another), reduces it to a single melody line (highest note of each chord), and draws it on a staff with clef, key signature, time signature, bar lines, and accidentals that follow bar rules.
+- **MIDI in, notation out.** Load a bundled song or open any `.mid` file. The app splits the file into parts (one per instrument/channel, so single-track files with several instruments work too), picks the part that looks most like a melody (you can choose another from the Part menu), reduces it to a single line, and draws it on a staff with clef, key signature, time signature, bar lines, and accidentals that follow bar rules.
 - **Listens to you play.** It detects pitch from the microphone with the YIN algorithm, or reads note-ons from a Web MIDI keyboard. When Piano is selected you can also click the on-screen keys.
 - **Shows what you played next to what was written.** The note you played appears as a red ghost note beside the highlighted note, with a "too high", "too low" or "wrong octave" hint and a cents tuner. A correct note turns green and the app moves to the next one.
 - **Fingering charts** for piano (key highlight), soprano recorder (baroque fingering), B♭ trumpet (valves), B♭ clarinet (Boehm/French system, E3–C6 written), guitar, and 5-string banjo in open G (gDGBD). For guitar and banjo it shows string and fret, preferring open strings and low frets.
@@ -41,7 +41,8 @@ The tests cover MIDI parsing (running status, velocity-0 note-offs, chords), not
 
 | Path | Purpose |
 | --- | --- |
-| `site/js/midi.js` | SMF parser/writer, melody extraction |
+| `site/js/midi.js` | SMF parser/writer, part splitting, melody scoring and extraction |
+| `site/js/gm.js` | General MIDI instrument names |
 | `site/js/music.js` | Spelling, staff positions, key signatures, durations, notation model |
 | `site/js/pitch.js` | YIN pitch detection and onset tracking |
 | `site/js/practice.js` | Practice-session state and auto octave |

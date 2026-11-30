@@ -1,4 +1,4 @@
-import { parseMidi, playableTracks, extractMelody, defaultTrack, songMeta } from './midi.js';
+import { parseMidi, listParts, extractMelody, defaultPart, songMeta } from './midi.js';
 import { buildNotation, chooseClef, freqToMidi, noteName } from './music.js';
 import { renderStaff } from './staff.js';
 import { renderFingering } from './fingering.js';
@@ -32,7 +32,7 @@ function showBoost(db) {
 const state = {
   midi: null,
   title: '',
-  trackIndex: 0,
+  partId: null,
   melody: [],
   meta: null,
   instrument: INSTRUMENTS[store.get('instrument', 'piano')] || INSTRUMENTS.piano,
@@ -96,8 +96,8 @@ function loadMidi(buffer, title) {
     showError(`That file could not be read as MIDI: ${e.message}`);
     return;
   }
-  const tracks = playableTracks(midi);
-  if (!tracks.length) {
+  const parts = listParts(midi);
+  if (!parts.length) {
     showError('That MIDI file has no pitched notes.');
     return;
   }
@@ -106,15 +106,19 @@ function loadMidi(buffer, title) {
   state.meta = songMeta(midi);
   const tsel = $('track-select');
   tsel.innerHTML = '';
-  for (const t of tracks) tsel.add(new Option(`${t.name} (${t.noteCount} notes)`, t.index));
-  tsel.disabled = tracks.length < 2;
-  selectTrack(defaultTrack(midi));
+  const best = defaultPart(midi);
+  for (const p of parts) {
+    const star = parts.length > 1 && p.id === best ? ' ★ suggested' : '';
+    tsel.add(new Option(`${p.name} (${p.melody.length} notes)${star}`, p.id));
+  }
+  tsel.disabled = parts.length < 2;
+  selectPart(best);
 }
 
-function selectTrack(index) {
-  state.trackIndex = index;
-  $('track-select').value = String(index);
-  state.melody = extractMelody(state.midi, index);
+function selectPart(id) {
+  state.partId = id;
+  $('track-select').value = id;
+  state.melody = extractMelody(state.midi, id);
   state.octaveShift = autoOctaveShift(state.melody.map((n) => n.pitch), state.instrument);
   rebuild();
 }
@@ -371,7 +375,7 @@ function wire() {
     if (!file) return;
     loadMidi(await file.arrayBuffer(), file.name.replace(/\.midi?$/i, ''));
   });
-  $('track-select').addEventListener('change', (e) => selectTrack(Number(e.target.value)));
+  $('track-select').addEventListener('change', (e) => selectPart(e.target.value));
   $('oct-up').addEventListener('click', () => { state.octaveShift = Math.min(3, state.octaveShift + 1); rebuild(); });
   $('oct-down').addEventListener('click', () => { state.octaveShift = Math.max(-3, state.octaveShift - 1); rebuild(); });
   $('ignore-octave').addEventListener('change', (e) => {

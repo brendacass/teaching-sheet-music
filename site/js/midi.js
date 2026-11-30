@@ -1,6 +1,8 @@
 // Minimal Standard MIDI File (SMF) parser plus melody extraction.
 // Handles formats 0 and 1, running status, meta and sysex events.
 
+import { gmName, isBackingProgram } from './gm.js';
+
 class Reader {
   constructor(buffer) {
     this.view = new DataView(buffer);
@@ -56,7 +58,7 @@ export function parseMidi(buffer) {
     const end = r.pos + len;
     if (id !== 'MTrk') { r.pos = end; continue; }
 
-    const track = { name: '', instrument: null, channels: new Set(), notes: [] };
+    const track = { name: '', instrument: null, programs: {}, channels: new Set(), notes: [] };
     const open = new Map(); // `${ch}:${pitch}` -> stack of note-ons
     let tick = 0;
     let status = 0;
@@ -114,8 +116,9 @@ export function parseMidi(buffer) {
           });
           track.channels.add(ch);
         }
-      } else if (kind === 0xc0 && track.instrument === null) {
-        track.instrument = d1;
+      } else if (kind === 0xc0) {
+        if (track.instrument === null) track.instrument = d1;
+        if (!(ch in track.programs)) track.programs[ch] = d1; // first program per channel
       }
     }
     r.pos = end;
@@ -130,44 +133,136 @@ export function parseMidi(buffer) {
   return result;
 }
 
-/** Tracks that contain pitched (non-percussion) notes, with their original index. */
-export function playableTracks(midi) {
-  return midi.tracks
-    .map((track, index) => ({
-      index,
-      name: track.name || `Track ${index + 1}`,
-      noteCount: track.notes.filter((n) => n.channel !== 9).length,
-    }))
-    .filter((t) => t.noteCount > 0);
-}
+// --- Parts and melody extraction -------------------------------------------
+//
+// A MIDI "track" is not one instrument: format 0 files put every instrument in a
+// single track, and a format 1 track can carry several channels. The unit the app
+// works with is therefore a *part*: the notes of one channel within one track.
 
 /**
- * Reduce a track to a single-line melody: at each onset keep the highest note,
- * and cut notes off where the next one starts.
+ * Reduce notes to a single melodic line (the "skyline"). A note becomes a melody
+ * note only if it reaches the top of whatever is sounding when it starts, so bass
+ * and inner voices that begin underneath a held melody note are ignored. Overlaps
+ * shorter than a 32nd note count as legato, not as a held note, and notes shorter
+ * than a 128th are dropped (sample-library keyswitches, stray taps).
+ * @param {{pitch, startTick, durTicks}[]} notes sorted by startTick
+ * @param {number} ppq
  */
-export function extractMelody(midi, trackIndex) {
-  const notes = midi.tracks[trackIndex].notes.filter((n) => n.channel !== 9);
+export function skyline(notes, ppq) {
+  const minTicks = Math.max(1, Math.round(ppq / 32));
+  const legato = Math.round(ppq / 8);
+  const src = notes.filter((n) => n.durTicks >= minTicks);
   const melody = [];
-  for (const n of notes) {
-    const prev = melody[melody.length - 1];
-    if (prev && prev.startTick === n.startTick) {
-      if (n.pitch > prev.pitch) prev.pitch = n.pitch;
-      continue;
+  let sounding = [];
+  for (let i = 0; i < src.length;) {
+    const t = src[i].startTick;
+    const group = [];
+    while (i < src.length && src[i].startTick === t) group.push(src[i++]);
+
+    sounding = sounding.filter((n) => n.startTick + n.durTicks - t > legato);
+    const top = group.reduce((a, b) => (b.pitch > a.pitch || (b.pitch === a.pitch && b.durTicks > a.durTicks) ? b : a));
+    const heldMax = sounding.reduce((m, n) => Math.max(m, n.pitch), -1);
+    if (top.pitch >= heldMax) {
+      const prev = melody[melody.length - 1];
+      if (prev && prev.durTicks > t - prev.startTick) prev.durTicks = t - prev.startTick;
+      melody.push({ pitch: top.pitch, startTick: t, durTicks: top.durTicks });
     }
-    melody.push({ pitch: n.pitch, startTick: n.startTick, durTicks: n.durTicks });
-  }
-  for (let i = 0; i < melody.length - 1; i++) {
-    const gap = melody[i + 1].startTick - melody[i].startTick;
-    if (melody[i].durTicks > gap) melody[i].durTicks = gap;
+    sounding.push(...group);
   }
   return melody;
 }
 
-/** Default track: the one with the most notes. */
-export function defaultTrack(midi) {
-  const tracks = playableTracks(midi);
-  if (!tracks.length) return -1;
-  return tracks.reduce((a, b) => (b.noteCount > a.noteCount ? b : a)).index;
+const BACKING_NAME = /\b(bass|drums?|perc(ussion)?|pads?|chords?|rhythm|comp|accomp\w*|backing|harmony|strings?)\b/i;
+const MELODY_NAME = /\b(melody|lead|vocals?|voice|solo|sing(er)?|theme|tune)\b/i;
+
+/**
+ * How melody-like is a part? Higher is better. Roughly 0..4.
+ *  - monophony: melody notes / all notes (1 for a single line, low for chords)
+ *  - coverage:  fraction of the song the melody line is sounding
+ *  - register:  melodies sit above bass lines (0 at E2 and below, 1 from C4 up)
+ *  - name:      "melody"/"vocal"/"lead" up, "bass"/"drums"/"chords"/"strings"/pads down
+ */
+function melodyScore(part, span) {
+  const { melody, noteCount } = part;
+  const monophony = noteCount ? melody.length / noteCount : 0;
+  const sounded = melody.reduce((s, n) => s + n.durTicks, 0);
+  const coverage = span > 0 ? Math.min(1, sounded / span) : 0;
+  const pitches = melody.map((n) => n.pitch).sort((a, b) => a - b);
+  const median = pitches[Math.floor(pitches.length / 2)];
+  const register = Math.max(0, Math.min(1, (median - 40) / 20));
+  let name = 0;
+  if (MELODY_NAME.test(part.trackName)) name += 1.5;
+  if (BACKING_NAME.test(part.trackName) || isBackingProgram(part.program)) name -= 1;
+  return 2 * monophony + coverage + register + name;
+}
+
+const partsCache = new WeakMap();
+
+/**
+ * The pitched parts of a song, in file order. Percussion (channel 10) is skipped.
+ * Each part: { id, trackIndex, channel, name, trackName, program, noteCount,
+ *              melody, score, notes }.
+ */
+export function listParts(midi) {
+  if (partsCache.has(midi)) return partsCache.get(midi);
+
+  // A channel's program may be set in a different track than its notes.
+  const globalProgram = {};
+  for (const t of midi.tracks) for (const [ch, p] of Object.entries(t.programs || {})) globalProgram[ch] ??= p;
+
+  const parts = [];
+  midi.tracks.forEach((track, trackIndex) => {
+    const byChannel = new Map();
+    for (const n of track.notes) {
+      if (n.channel === 9) continue;
+      if (!byChannel.has(n.channel)) byChannel.set(n.channel, []);
+      byChannel.get(n.channel).push(n);
+    }
+    for (const [channel, notes] of byChannel) {
+      const program = track.programs?.[channel] ?? globalProgram[channel] ?? null;
+      const melody = skyline(notes, midi.ppq);
+      if (!melody.length) continue;
+      const trackName = track.name.trim();
+      const gm = gmName(program);
+      let name;
+      if (byChannel.size > 1) name = gm ? `${trackName ? `${trackName} – ` : ''}${gm}` : `${trackName || `Track ${trackIndex + 1}`} – channel ${channel + 1}`;
+      else name = trackName || gm || `Track ${trackIndex + 1}`;
+      parts.push({ id: `${trackIndex}:${channel}`, trackIndex, channel, name, trackName, program, noteCount: notes.length, melody, notes });
+    }
+  });
+
+  // Disambiguate identical labels (e.g. two pianos).
+  const seen = new Map();
+  for (const p of parts) seen.set(p.name, (seen.get(p.name) || 0) + 1);
+  for (const p of parts) if (seen.get(p.name) > 1) p.name += ` (channel ${p.channel + 1})`;
+
+  let first = Infinity, last = 0;
+  for (const p of parts) for (const n of p.notes) {
+    first = Math.min(first, n.startTick);
+    last = Math.max(last, n.startTick + n.durTicks);
+  }
+  for (const p of parts) p.score = melodyScore(p, last - first);
+
+  partsCache.set(midi, parts);
+  return parts;
+}
+
+/** One part by id, or undefined. */
+export function getPart(midi, id) {
+  return listParts(midi).find((p) => p.id === id);
+}
+
+/** The single-line melody of a part (see `skyline`). */
+export function extractMelody(midi, partId) {
+  const part = getPart(midi, partId);
+  return part ? part.melody : [];
+}
+
+/** Id of the part most likely to be the tune, or null when the file has no pitched notes. */
+export function defaultPart(midi) {
+  const parts = listParts(midi);
+  if (!parts.length) return null;
+  return parts.reduce((a, b) => (b.score > a.score ? b : a)).id;
 }
 
 /** Song-level metadata with sensible defaults. */
@@ -191,8 +286,13 @@ function varlenBytes(v) {
 }
 
 /**
- * Write a format-1 MIDI file with a conductor track and one melody track.
- * @param {{ ppq?, bpm?, timeSig?, keySf?, name?, program?, notes:[{pitch,startTick,durTicks,velocity?}] }} song
+ * Write a MIDI file: a conductor track (tempo, time and key signature) plus the
+ * song's parts. Without `parts` the song is a single melody part, as before.
+ * @param {{ ppq?, bpm?, timeSig?, keySf?, name?, program?, format?: 0|1,
+ *           notes?: Note[],
+ *           parts?: { name?, channel?, program?, notes: Note[] }[] }} song
+ *   where Note = { pitch, startTick, durTicks, velocity? }. `format: 0` merges
+ *   everything into a single track, like many downloaded files.
  * @returns {Uint8Array}
  */
 export function writeMidi(song) {
@@ -200,35 +300,49 @@ export function writeMidi(song) {
   const bpm = song.bpm || 100;
   const ts = song.timeSig || { num: 4, den: 4 };
   const us = Math.round(60000000 / bpm);
+  const meta = (tick, bytes) => ({ tick, bytes, order: -1 });
   const conductor = [
-    0, 0xff, 0x51, 3, (us >> 16) & 0xff, (us >> 8) & 0xff, us & 0xff,
-    0, 0xff, 0x58, 4, ts.num, Math.log2(ts.den), 24, 8,
-    0, 0xff, 0x59, 2, (song.keySf || 0) & 0xff, 0,
-    0, 0xff, 0x2f, 0,
+    meta(0, [0xff, 0x51, 3, (us >> 16) & 0xff, (us >> 8) & 0xff, us & 0xff]),
+    meta(0, [0xff, 0x58, 4, ts.num, Math.log2(ts.den), 24, 8]),
+    meta(0, [0xff, 0x59, 2, (song.keySf || 0) & 0xff, 0]),
   ];
-  const events = [];
-  for (const n of song.notes) {
-    events.push({ tick: n.startTick, bytes: [0x90, n.pitch, n.velocity || 90], order: 1 });
-    events.push({ tick: n.startTick + n.durTicks, bytes: [0x80, n.pitch, 0], order: 0 });
-  }
-  events.sort((a, b) => a.tick - b.tick || a.order - b.order);
-  const name = [...(song.name || 'Melody')].map((c) => c.charCodeAt(0) & 0x7f);
-  const melody = [0, 0xff, 0x03, name.length, ...name, 0, 0xc0, song.program || 0];
-  let last = 0;
-  for (const e of events) {
-    melody.push(...varlenBytes(e.tick - last), ...e.bytes);
-    last = e.tick;
-  }
-  melody.push(0, 0xff, 0x2f, 0);
+  const parts = song.parts || [{ name: song.name || 'Melody', program: song.program || 0, notes: song.notes }];
 
+  const partEvents = parts.map((p, i) => {
+    const ch = p.channel ?? i;
+    const events = [];
+    if (p.name) events.push(meta(0, [0xff, 0x03, p.name.length, ...[...p.name].map((c) => c.charCodeAt(0) & 0x7f)]));
+    if (p.program !== undefined && p.program !== null) events.push(meta(0, [0xc0 | ch, p.program]));
+    for (const n of p.notes) {
+      events.push({ tick: n.startTick, bytes: [0x90 | ch, n.pitch, n.velocity || 90], order: 1 });
+      events.push({ tick: n.startTick + n.durTicks, bytes: [0x80 | ch, n.pitch, 0], order: 0 });
+    }
+    return events;
+  });
+
+  const trackData = (events) => {
+    events.sort((a, b) => a.tick - b.tick || a.order - b.order);
+    const out = [];
+    let last = 0;
+    for (const e of events) {
+      out.push(...varlenBytes(e.tick - last), ...e.bytes);
+      last = e.tick;
+    }
+    out.push(0, 0xff, 0x2f, 0);
+    return out;
+  };
   const chunk = (id, data) => [
     ...[...id].map((c) => c.charCodeAt(0)),
     (data.length >>> 24) & 0xff, (data.length >> 16) & 0xff, (data.length >> 8) & 0xff, data.length & 0xff,
     ...data,
   ];
+
+  const format = song.format === 0 ? 0 : 1;
+  const tracks = format === 0
+    ? [trackData([...conductor, ...partEvents.flat()])]
+    : [trackData(conductor), ...partEvents.map(trackData)];
   return new Uint8Array([
-    ...chunk('MThd', [0, 1, 0, 2, (ppq >> 8) & 0xff, ppq & 0xff]),
-    ...chunk('MTrk', conductor),
-    ...chunk('MTrk', melody),
+    ...chunk('MThd', [0, format, 0, tracks.length, (ppq >> 8) & 0xff, ppq & 0xff]),
+    ...tracks.flatMap((t) => chunk('MTrk', t)),
   ]);
 }
