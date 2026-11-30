@@ -37,6 +37,9 @@ export class MicListener {
     this.buf = new Float32Array(this.analyser.fftSize);
     this.running = true;
     this.tracker.reset();
+    const track = this.stream.getAudioTracks()[0];
+    this.deviceName = (track && track.label) || 'Microphone';
+    this.sampleRate = ac.sampleRate;
     this.loop();
   }
 
@@ -54,14 +57,14 @@ export class MicListener {
     if (!this.running) return;
     this.analyser.getFloatTimeDomainData(this.buf);
     const muted = performance.now() < this.mutedUntil;
-    const { freq, rms } = detectPitch(this.buf, ctx.sampleRate);
+    const { freq, rawFreq, clarity, rms } = detectPitch(this.buf, ctx.sampleRate);
     let midi = null, cents = 0;
     if (freq && !muted) {
       const exact = freqToMidi(freq);
       midi = Math.round(exact);
       cents = Math.round((exact - midi) * 100);
     }
-    this.onFrame({ midi, cents, freq: muted ? null : freq, rms });
+    this.onFrame({ midi, cents, freq: muted ? null : freq, rawFreq, clarity, rms, muted });
     const ev = this.tracker.update(midi, rms);
     if (ev && ev.type === 'onset') this.onOnset(ev.midi);
     if (ev && ev.type === 'release' && this.onRelease) this.onRelease();

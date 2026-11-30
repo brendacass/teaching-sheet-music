@@ -79,6 +79,21 @@
           <div class="tuner-track"><div id="tuner-needle" class="tuner-needle"></div></div>
         </div>
         <div id="live-name" class="muted small">Hearing: —</div>
+        <details id="diag" class="diag">
+          <summary>Microphone check</summary>
+          <div class="diag-grid">
+            <span>Input level</span>
+            <span class="meter"><span id="diag-level-bar" class="meter-fill"></span></span>
+            <span id="diag-level" class="num">—</span>
+            <span>Frequency</span><span id="diag-freq" class="num wide">—</span>
+            <span>Nearest note</span><span id="diag-note" class="num wide">—</span>
+            <span>Clarity</span>
+            <span class="meter"><span id="diag-clarity-bar" class="meter-fill"></span></span>
+            <span id="diag-clarity" class="num">—</span>
+          </div>
+          <div id="diag-status" class="small diag-status">Press “Start listening” to test your microphone.</div>
+          <div id="diag-device" class="muted small"></div>
+        </details>
         <div id="feedback" class="feedback"></div>
       </section>
 

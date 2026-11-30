@@ -1,5 +1,5 @@
 import { parseMidi, playableTracks, extractMelody, defaultTrack, songMeta } from './midi.js';
-import { buildNotation, chooseClef, noteName } from './music.js';
+import { buildNotation, chooseClef, freqToMidi, noteName } from './music.js';
 import { renderStaff } from './staff.js';
 import { renderFingering } from './fingering.js';
 import { INSTRUMENTS } from './instruments.js';
@@ -219,7 +219,48 @@ function handleNote(sounding) {
   render();
 }
 
-function onFrame({ midi, cents }) {
+let lastDiag = 0;
+/** Update the "Microphone check" panel (throttled so numbers stay readable). */
+function updateDiagnostics({ rawFreq, clarity = 0, rms = 0, muted }) {
+  const now = performance.now();
+  if (now - lastDiag < 100) return;
+  lastDiag = now;
+  const db = rms > 0 ? 20 * Math.log10(rms) : -Infinity;
+  const levelPct = Math.max(0, Math.min(100, ((db + 60) / 60) * 100));
+  const levelBar = $('diag-level-bar');
+  levelBar.style.width = `${levelPct}%`;
+  levelBar.className = `meter-fill ${rms < 0.004 ? 'low' : 'ok'}`;
+  $('diag-level').textContent = Number.isFinite(db) ? `${Math.round(db)} dB` : '—';
+
+  const clarityBar = $('diag-clarity-bar');
+  clarityBar.style.width = `${Math.round(clarity * 100)}%`;
+  clarityBar.className = `meter-fill ${clarity < 0.85 ? 'low' : 'ok'}`;
+  $('diag-clarity').textContent = rawFreq ? `${Math.round(clarity * 100)}%` : '—';
+
+  if (rawFreq) {
+    const exact = freqToMidi(rawFreq);
+    const near = Math.round(exact);
+    const cents = Math.round((exact - near) * 100);
+    $('diag-freq').textContent = `${rawFreq.toFixed(1)} Hz`;
+    $('diag-note').textContent = `${noteName(near)} concert (${cents >= 0 ? '+' : ''}${cents} cents)`;
+  } else {
+    $('diag-freq').textContent = '—';
+    $('diag-note').textContent = '—';
+  }
+
+  let msg, kind = 'bad';
+  if (muted) { msg = 'Paused while the reference note plays.'; kind = ''; }
+  else if (rms < 0.0005) msg = 'No sound is reaching the app. Check the browser’s microphone permission and which input device is selected.';
+  else if (rms < 0.004) msg = 'Very quiet. Play louder, move closer, or turn up the microphone input level.';
+  else if (clarity < 0.85) msg = 'Sound detected, but no clear pitch (noise or talking?). Hold a steady note.';
+  else { msg = '✓ Clear pitch detected.'; kind = 'good'; }
+  const status = $('diag-status');
+  status.textContent = msg;
+  status.className = `small diag-status ${kind}`;
+}
+
+function onFrame({ midi, cents, ...rest }) {
+  if (state.mic) updateDiagnostics(rest);
   const needle = $('tuner-needle');
   if (midi === null) {
     needle.style.opacity = '0.2';
@@ -243,6 +284,8 @@ async function toggleMic() {
     btn.classList.remove('listening');
     $('input-status').textContent = 'Not listening.';
     onFrame({ midi: null });
+    $('diag-status').textContent = 'Microphone stopped.';
+    $('diag-status').className = 'small diag-status';
     return;
   }
   if (!navigator.mediaDevices?.getUserMedia) {
@@ -257,6 +300,8 @@ async function toggleMic() {
     return;
   }
   state.mic = mic;
+  $('diag').open = true;
+  $('diag-device').textContent = `Input: ${mic.deviceName} · ${mic.sampleRate} Hz sample rate`;
   btn.textContent = '■ Stop listening';
   btn.classList.add('listening');
   $('input-status').textContent = 'Listening… play the highlighted note.';
