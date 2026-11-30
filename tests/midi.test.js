@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
-import { parseMidi, writeMidi, extractMelody, defaultTrack, songMeta, playableTracks } from '../site/js/midi.js';
+import { parseMidi, writeMidi, extractMelody, defaultPart, getPart, listParts, skyline, songMeta } from '../site/js/midi.js';
 
 const toBuffer = (u8) => u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength);
 
@@ -15,9 +15,9 @@ test('write then parse round-trips notes and metadata', () => {
   const midi = parseMidi(toBuffer(bytes));
   assert.equal(midi.ppq, 480);
   assert.deepEqual(songMeta(midi), { timeSig: { num: 3, den: 4 }, keySf: -2, bpm: 120 });
-  const t = defaultTrack(midi);
-  assert.equal(midi.tracks[t].name, 'Test');
-  assert.deepEqual(extractMelody(midi, t), notes);
+  const id = defaultPart(midi);
+  assert.equal(getPart(midi, id).name, 'Test');
+  assert.deepEqual(extractMelody(midi, id), notes);
 });
 
 test('handles running status and note-on velocity 0 as note-off', () => {
@@ -46,7 +46,7 @@ test('melody extraction keeps the top note of chords and trims overlaps', () => 
     { pitch: 67, startTick: 480, durTicks: 480 },
   ];
   const midi = parseMidi(toBuffer(writeMidi({ notes })));
-  assert.deepEqual(extractMelody(midi, defaultTrack(midi)), [
+  assert.deepEqual(extractMelody(midi, defaultPart(midi)), [
     { pitch: 64, startTick: 0, durTicks: 480 },
     { pitch: 67, startTick: 480, durTicks: 480 },
   ]);
@@ -63,7 +63,102 @@ test('bundled sample songs all parse', () => {
   assert.equal(index.length, files.length);
   for (const { file } of index) {
     const midi = parseMidi(toBuffer(readFileSync(new URL(file, dir))));
-    assert.ok(playableTracks(midi).length === 1, file);
-    assert.ok(extractMelody(midi, defaultTrack(midi)).length > 5, file);
+    assert.ok(listParts(midi).length === 1, file);
+    assert.ok(extractMelody(midi, defaultPart(midi)).length > 5, file);
   }
+});
+
+// --- Multi-instrument files ------------------------------------------------
+
+const q = 480; // one quarter note
+const line = (pitches, dur = q, start = 0) => pitches.map((pitch, i) => ({ pitch, startTick: start + i * dur, durTicks: dur }));
+
+test('picks the melodic part over a chordal piano with a walking bass', () => {
+  // Modelled on a clarinet + piano arrangement: the piano plays a triad on every
+  // beat plus a bass note that starts halfway through each beat.
+  const tune = [67, 67, 65, 67, 63, 62, 60, 67, 67, 65, 67, 63];
+  const chords = tune.flatMap((_, i) => [60, 63, 67].map((pitch) => ({ pitch, startTick: i * q, durTicks: q })));
+  const bass = tune.map((_, i) => ({ pitch: 48 - (i % 5), startTick: i * q + q / 2, durTicks: q / 2 }));
+  const midi = parseMidi(toBuffer(writeMidi({
+    parts: [
+      { name: 'Piano', channel: 1, notes: [...chords, ...bass] },
+      { name: 'Clarinet in Bb', channel: 3, notes: line(tune) },
+    ],
+  })));
+
+  const parts = listParts(midi);
+  assert.deepEqual(parts.map((p) => p.name), ['Piano', 'Clarinet in Bb']);
+  assert.equal(defaultPart(midi), parts[1].id, 'the single-line part wins even though the piano has more notes');
+  assert.ok(parts[0].noteCount > parts[1].noteCount);
+
+  // Even when the piano is chosen, bass notes starting under a sounding chord are
+  // not melody: its skyline is just the top of each triad, one note per beat.
+  const piano = extractMelody(midi, parts[0].id);
+  assert.deepEqual(piano.map((n) => n.pitch), tune.map(() => 67));
+  assert.ok(piano.every((n) => n.durTicks === q));
+});
+
+test('splits a format 0 file into one part per channel and labels them by GM instrument', () => {
+  const melody = line([72, 74, 76, 77, 79, 77, 76, 74]);
+  const chords = [0, 4].flatMap((b) => [60, 64, 67].map((pitch) => ({ pitch, startTick: b * q, durTicks: 4 * q })));
+  const bassLine = line([36, 43, 36, 43, 36, 43, 36, 43], q);
+  const midi = parseMidi(toBuffer(writeMidi({
+    format: 0,
+    parts: [
+      { name: 'My Song', channel: 0, program: 73, notes: melody },
+      { channel: 1, program: 0, notes: chords },
+      { channel: 2, program: 32, notes: bassLine },
+      { channel: 9, notes: line([36, 38, 36, 38], q) }, // drums are never offered
+    ],
+  })));
+
+  assert.equal(midi.format, 0);
+  assert.equal(midi.tracks.length, 1);
+  const parts = listParts(midi);
+  assert.deepEqual(parts.map((p) => p.name), ['My Song – Flute', 'My Song – Acoustic Grand Piano', 'My Song – Acoustic Bass']);
+  assert.equal(defaultPart(midi), parts[0].id);
+  assert.deepEqual(extractMelody(midi, parts[0].id).map((n) => n.pitch), [72, 74, 76, 77, 79, 77, 76, 74]);
+  assert.deepEqual(extractMelody(midi, parts[2].id).map((n) => n.pitch), [36, 43, 36, 43, 36, 43, 36, 43]);
+});
+
+test('parts without a name or program fall back to track and channel numbers', () => {
+  const midi = parseMidi(toBuffer(writeMidi({
+    format: 0,
+    parts: [{ channel: 0, notes: line([60, 62, 64]) }, { channel: 4, notes: line([48, 50, 52]) }],
+  })));
+  assert.deepEqual(listParts(midi).map((p) => p.name), ['Track 1 – channel 1', 'Track 1 – channel 5']);
+});
+
+test('parts with the same label are told apart by channel', () => {
+  const midi = parseMidi(toBuffer(writeMidi({
+    format: 0,
+    parts: [{ channel: 0, program: 0, notes: line([60, 62, 64]) }, { channel: 1, program: 0, notes: line([48, 50, 52]) }],
+  })));
+  assert.deepEqual(listParts(midi).map((p) => p.name), [
+    'Acoustic Grand Piano (channel 1)', 'Acoustic Grand Piano (channel 2)',
+  ]);
+});
+
+test('skyline ignores keyswitch blips and treats tiny overlaps as legato', () => {
+  const notes = [
+    { pitch: 24, startTick: 0, durTicks: 10 },   // sample-library keyswitch: shorter than a 128th
+    { pitch: 67, startTick: 480, durTicks: 500 }, // overlaps the next note by 20 ticks: legato
+    { pitch: 65, startTick: 960, durTicks: 480 },
+  ];
+  assert.deepEqual(skyline(notes, 480), [
+    { pitch: 67, startTick: 480, durTicks: 480 },
+    { pitch: 65, startTick: 960, durTicks: 480 },
+  ]);
+});
+
+test('skyline ignores lower notes that start under a held melody note but follows a higher one', () => {
+  const notes = [
+    { pitch: 67, startTick: 0, durTicks: 960 },
+    { pitch: 55, startTick: 480, durTicks: 480 }, // under the held 67: bass, not melody
+    { pitch: 72, startTick: 720, durTicks: 240 }, // above it: takes over the melody
+  ];
+  assert.deepEqual(skyline(notes, 480), [
+    { pitch: 67, startTick: 0, durTicks: 720 },
+    { pitch: 72, startTick: 720, durTicks: 240 },
+  ]);
 });

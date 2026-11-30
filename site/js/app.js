@@ -1,10 +1,13 @@
-import { parseMidi, playableTracks, extractMelody, defaultTrack, songMeta } from './midi.js';
+import { parseMidi, listParts, getPart, extractMelody, defaultPart, songMeta } from './midi.js';
+import { tempoMap, beatTicks } from './timing.js';
+import { TimedSession } from './playalong.js';
+import { Backing, timbreFor } from './backing.js';
 import { buildNotation, chooseClef, freqToMidi, noteName } from './music.js';
 import { renderStaff } from './staff.js';
 import { renderFingering } from './fingering.js';
 import { INSTRUMENTS } from './instruments.js';
 import { PracticeSession, autoOctaveShift } from './practice.js';
-import { MicListener, MidiInput, playTone } from './audio.js';
+import { MicListener, MidiInput, playTone, getAudioContext } from './audio.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -32,7 +35,7 @@ function showBoost(db) {
 const state = {
   midi: null,
   title: '',
-  trackIndex: 0,
+  partId: null,
   melody: [],
   meta: null,
   instrument: INSTRUMENTS[store.get('instrument', 'piano')] || INSTRUMENTS.piano,
@@ -43,6 +46,7 @@ const state = {
   played: null, // { written, correct }
   mic: null,
   midiIn: null,
+  play: null, // { session, backing, t0, end, ... } while a play-along is running
 };
 
 // ---------- Setup ----------
@@ -96,8 +100,8 @@ function loadMidi(buffer, title) {
     showError(`That file could not be read as MIDI: ${e.message}`);
     return;
   }
-  const tracks = playableTracks(midi);
-  if (!tracks.length) {
+  const parts = listParts(midi);
+  if (!parts.length) {
     showError('That MIDI file has no pitched notes.');
     return;
   }
@@ -106,21 +110,26 @@ function loadMidi(buffer, title) {
   state.meta = songMeta(midi);
   const tsel = $('track-select');
   tsel.innerHTML = '';
-  for (const t of tracks) tsel.add(new Option(`${t.name} (${t.noteCount} notes)`, t.index));
-  tsel.disabled = tracks.length < 2;
-  selectTrack(defaultTrack(midi));
+  const best = defaultPart(midi);
+  for (const p of parts) {
+    const star = parts.length > 1 && p.id === best ? ' ★ suggested' : '';
+    tsel.add(new Option(`${p.name} (${p.melody.length} notes)${star}`, p.id));
+  }
+  tsel.disabled = parts.length < 2;
+  selectPart(best);
 }
 
-function selectTrack(index) {
-  state.trackIndex = index;
-  $('track-select').value = String(index);
-  state.melody = extractMelody(state.midi, index);
+function selectPart(id) {
+  state.partId = id;
+  $('track-select').value = id;
+  state.melody = extractMelody(state.midi, id);
   state.octaveShift = autoOctaveShift(state.melody.map((n) => n.pitch), state.instrument);
   rebuild();
 }
 
 function rebuild() {
   if (!state.midi) return;
+  stopPlay();
   const inst = state.instrument;
   state.notation = buildNotation(state.melody, {
     ppq: state.midi.ppq,
@@ -183,7 +192,7 @@ function render() {
     $('fingering-caption').textContent = '';
   }
 
-  if (session.done) showSummary();
+  if (session.done) (session instanceof TimedSession ? showTimedSummary : showSummary)();
 }
 
 function showSummary() {
@@ -193,6 +202,15 @@ function showSummary() {
     `${s.corrected ? `, ${s.corrected} after a retry` : ''}${s.skipped ? `, ${s.skipped} skipped` : ''}.`,
     'good',
   );
+}
+
+function showTimedSummary() {
+  const s = state.session.summary();
+  let text = `Finished! ${s.correct} of ${s.total} notes right`;
+  if (s.correct) text += ` (${s.onTime} on time, ${s.early} early, ${s.late} late)`;
+  text += `; ${s.wrong} wrong, ${s.missed} missed`;
+  if (s.extras) text += `, ${s.extras} extra`;
+  setFeedback(`${text}.`, s.correct === s.total ? 'good' : '');
 }
 
 function setFeedback(text, kind = '') {
@@ -208,9 +226,10 @@ function showError(msg) {
 // ---------- Playing ----------
 
 /** Handle a played note (sounding MIDI pitch) from any input source. */
-function handleNote(sounding) {
+function handleNote(sounding, source = 'keys') {
+  if (state.play) { handleTimedNote(sounding, source); return; }
   const { session } = state;
-  if (!session || session.done) return;
+  if (!session || session.done || session instanceof TimedSession) return;
   const inst = state.instrument;
   const written = sounding - inst.writtenOffset;
   const expected = session.expected;
@@ -309,7 +328,7 @@ async function toggleMic() {
     showError('This browser cannot access a microphone (it needs HTTPS and a modern browser).');
     return;
   }
-  const mic = new MicListener({ onFrame, onOnset: handleNote });
+  const mic = new MicListener({ onFrame, onOnset: (midi) => handleNote(midi, 'mic') });
   mic.setBoostDb(boostDb());
   try {
     await mic.start();
@@ -339,7 +358,7 @@ async function toggleMidi() {
     return;
   }
   const midiIn = new MidiInput({
-    onNote: handleNote,
+    onNote: (midi) => handleNote(midi, 'midi'),
     onDevices: (names) => {
       $('input-status').textContent = names.length
         ? `MIDI: ${names.join(', ')}`
@@ -363,6 +382,191 @@ function hearNote() {
   if (state.mic) state.mic.mute(ms + 150);
 }
 
+// ---------- Play-along ----------
+//
+// The song runs on the AudioContext clock. The backing parts, click and the scoring
+// all use that one clock, so what you hear and what is judged cannot drift apart.
+
+const micDelayMs = () => {
+  const v = Number(store.get('micDelayMs', 100));
+  return Number.isFinite(v) ? v : 100;
+};
+
+function showMicDelay(ms) {
+  $('diag-delay').value = ms;
+  $('diag-delay-val').textContent = `${ms} ms`;
+}
+
+const playClock = () => getAudioContext().currentTime - state.play.t0;
+
+function startPlay() {
+  if (!state.midi || !state.notation || !state.melody.length || state.play) return;
+  const ac = getAudioContext();
+  const { midi, meta } = state;
+  const speed = Number($('speed-select').value) || 1;
+  const tm = tempoMap(midi.tempos, midi.ppq);
+  const sec = (tick) => tm.tickToSeconds(tick) / speed; // seconds on the (slowed) clock
+  const span = (n) => sec(n.startTick + n.durTicks) - sec(n.startTick);
+
+  // What the player has to produce, timed. The notation note is kept whole because
+  // render() reads its name, written pitch and fingering from `session.expected`.
+  const session = new TimedSession(
+    state.notation.notes.map((n, i) => ({ ...n, start: sec(state.melody[i].startTick), dur: span(state.melody[i]) })),
+    { ignoreOctave: $('ignore-octave').checked },
+  );
+
+  // What they hear: the other parts (and optionally the melody itself) at concert pitch.
+  const parts = listParts(midi);
+  const voice = (part, notes, program) => notes.map((n) => ({
+    time: sec(n.startTick), pitch: n.pitch, dur: span(n), velocity: n.velocity, timbre: timbreFor(program ?? part.program),
+  }));
+  const events = [];
+  if ($('backing-on').checked) {
+    for (const p of parts) if (p.id !== state.partId) events.push(...voice(p, p.notes));
+  }
+  if ($('guide-on').checked) {
+    const mine = getPart(midi, state.partId);
+    events.push(...voice(mine, state.melody, mine.program ?? 80));
+  }
+
+  const endTick = Math.max(...parts.flatMap((p) => p.notes.map((n) => n.startTick + n.durTicks)));
+  const beatSec = sec((midi.ppq * 4) / meta.timeSig.den);
+  const countIn = meta.timeSig.num;
+  const clicks = [];
+  for (let k = 0; k < countIn; k++) clicks.push({ time: -(countIn - k) * beatSec, accent: k === 0 }); // always counted in
+  if ($('click-on').checked) {
+    for (const b of beatTicks(endTick, midi.ppq, meta.timeSig)) clicks.push({ time: sec(b.tick), accent: b.accent });
+  }
+
+  const backing = new Backing(ac);
+  const t0 = ac.currentTime + countIn * beatSec + 0.2;
+  backing.start({ events, clicks, t0 });
+
+  state.session = session;
+  state.played = null;
+  state.play = { session, backing, t0, beatSec, countIn, end: sec(endTick) + 0.6, raf: 0, lastIndex: -1, lastCount: null };
+  $('play-hint').textContent = state.mic && events.length
+    ? 'Tip: wear headphones, or the microphone will hear the backing as well as you.'
+    : '';
+  setFeedback('');
+  updatePlayUi();
+  render();
+  state.play.raf = requestAnimationFrame(playLoop);
+}
+
+function playLoop() {
+  const p = state.play;
+  if (!p) return;
+  const now = playClock();
+  const version = p.session.version;
+  p.session.update(now);
+  let redraw = p.session.version !== version;
+  if (p.session.index !== p.lastIndex) { // moved on: the ghost note belongs to the old note
+    p.lastIndex = p.session.index;
+    state.played = null;
+    redraw = true;
+  }
+  if (now < 0) {
+    const left = Math.min(p.countIn, Math.ceil(-now / p.beatSec - 1e-6));
+    if (left !== p.lastCount) { p.lastCount = left; setFeedback(`Get ready… ${left}`); }
+  } else if (p.lastCount !== 0) {
+    p.lastCount = 0;
+    setFeedback('Play!', 'good');
+  }
+  if (redraw) render();
+  if (now > p.end) { finishPlay(); return; }
+  p.raf = requestAnimationFrame(playLoop);
+}
+
+/** Judge a played note against the clock, allowing for the delay between playing and hearing it. */
+function handleTimedNote(sounding, source) {
+  const p = state.play;
+  const inst = state.instrument;
+  const latency = (source === 'mic' ? micDelayMs() / 1000 : 0) + (getAudioContext().outputLatency || 0);
+  const res = p.session.play(sounding, playClock() - latency);
+  const written = sounding - inst.writtenOffset;
+  const name = noteName(written, state.notation.preferFlats);
+  const playedEl = $('played-name');
+  playedEl.textContent = name;
+  $('played-sub').textContent = inst.writtenOffset !== 0 ? `sounds as ${noteName(sounding, state.notation.preferFlats)}` : '';
+  if (res.result === 'extra') { // nothing was due: show it, but don't judge it
+    playedEl.className = 'readout-note';
+    return;
+  }
+  const correct = res.result === 'correct';
+  playedEl.className = `readout-note ${correct ? 'correct' : 'wrong'}`;
+  if (correct) {
+    state.played = null;
+    setFeedback(res.timing === 'on time' ? `✓ ${name}` : `✓ ${name} — ${res.timing}`, res.timing === 'on time' ? 'good' : '');
+  } else {
+    state.played = { written, correct: false };
+    const target = state.notation.notes[res.index];
+    const diff = sounding - target.sounding;
+    const hint = Math.abs(diff) % 12 === 0 ? 'right note, wrong octave' : diff > 0 ? 'too high' : 'too low';
+    setFeedback(`✗ ${name} — ${hint}. Looking for ${target.name}.`, 'bad');
+  }
+  render();
+}
+
+function endTransport() {
+  const p = state.play;
+  if (!p) return null;
+  cancelAnimationFrame(p.raf);
+  p.backing.stop();
+  state.play = null;
+  $('play-hint').textContent = '';
+  updatePlayUi();
+  return p;
+}
+
+/** Abandon a run (the caller decides what to show next). */
+function stopPlay() { endTransport(); }
+
+/** The song has ended: keep the results on screen and summarise them. */
+function finishPlay() {
+  const p = endTransport();
+  if (!p) return;
+  p.session.update(Infinity); // anything still open can no longer be played
+  render();
+}
+
+function updatePlayUi() {
+  const playing = !!state.play;
+  const btn = $('play-btn');
+  btn.textContent = playing ? '■ Stop' : '▶ Play along';
+  btn.classList.toggle('listening', playing); // reuse the red "stop" look
+  for (const id of ['back-btn', 'skip-btn', 'restart-btn', 'hear-btn', 'speed-select', 'backing-on', 'guide-on', 'click-on']) {
+    $(id).disabled = playing;
+  }
+}
+
+/** Step-by-step practice buttons need a step session; after a play-along, start a fresh one. */
+function stepSession() {
+  if (state.session instanceof TimedSession) rebuild();
+  return state.session;
+}
+
+function initPlayControls() {
+  const toggles = [['backing-on', 'playBacking', '1'], ['guide-on', 'playGuide', '0'], ['click-on', 'playClick', '1']];
+  for (const [id, key, def] of toggles) {
+    const el = $(id);
+    el.checked = store.get(key, def) === '1';
+    el.addEventListener('change', () => store.set(key, el.checked ? '1' : '0'));
+  }
+  const speed = $('speed-select');
+  speed.value = store.get('playSpeed', '1');
+  if (!speed.value) speed.value = '1';
+  speed.addEventListener('change', () => store.set('playSpeed', speed.value));
+  $('play-btn').addEventListener('click', () => {
+    if (state.play) { stopPlay(); rebuild(); } else startPlay();
+  });
+  showMicDelay(micDelayMs());
+  $('diag-delay').addEventListener('input', (e) => {
+    store.set('micDelayMs', e.target.value);
+    showMicDelay(Number(e.target.value));
+  });
+}
+
 // ---------- Wiring ----------
 
 function wire() {
@@ -371,7 +575,7 @@ function wire() {
     if (!file) return;
     loadMidi(await file.arrayBuffer(), file.name.replace(/\.midi?$/i, ''));
   });
-  $('track-select').addEventListener('change', (e) => selectTrack(Number(e.target.value)));
+  $('track-select').addEventListener('change', (e) => selectPart(e.target.value));
   $('oct-up').addEventListener('click', () => { state.octaveShift = Math.min(3, state.octaveShift + 1); rebuild(); });
   $('oct-down').addEventListener('click', () => { state.octaveShift = Math.max(-3, state.octaveShift - 1); rebuild(); });
   $('ignore-octave').addEventListener('change', (e) => {
@@ -387,9 +591,9 @@ function wire() {
   });
   $('midi-btn').addEventListener('click', toggleMidi);
   $('hear-btn').addEventListener('click', hearNote);
-  $('skip-btn').addEventListener('click', () => { state.session?.skip(); state.played = null; setFeedback(''); render(); });
-  $('back-btn').addEventListener('click', () => { state.session?.back(); state.played = null; setFeedback(''); render(); });
-  $('restart-btn').addEventListener('click', () => { state.session?.restart(); state.played = null; setFeedback(''); render(); });
+  $('skip-btn').addEventListener('click', () => { stepSession()?.skip(); state.played = null; setFeedback(''); render(); });
+  $('back-btn').addEventListener('click', () => { stepSession()?.back(); state.played = null; setFeedback(''); render(); });
+  $('restart-btn').addEventListener('click', () => { stepSession()?.restart(); state.played = null; setFeedback(''); render(); });
 
   // On-screen piano keys act as an input (handy without a mic or MIDI keyboard).
   $('fingering').addEventListener('click', (e) => {
@@ -406,4 +610,5 @@ function wire() {
 
 initInstrumentSelect();
 wire();
+initPlayControls();
 initSongs();
