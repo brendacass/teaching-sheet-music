@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { renderFingering } from '../site/js/fingering.js';
 import { PracticeSession, autoOctaveShift, chordTargets } from '../site/js/practice.js';
 import { INSTRUMENTS, guitarPositions, frettedPositions, frettedChord, chordFingering, BANJO_STRINGS, GUITAR_STRINGS } from '../site/js/instruments.js';
 
@@ -151,4 +152,17 @@ test('chordFingering: piano lights every key; one-note instruments show the top 
   assert.equal(banjo.chord.length, 2);
   assert.equal(INSTRUMENTS.recorder.polyphonic, undefined);
   assert.equal(INSTRUMENTS.piano.polyphonic, true);
+});
+
+test('fretted chord chart names each note and turns played positions green', () => {
+  const written = [74, 79]; // banjo: D4 + G4 sounding
+  const f = chordFingering(INSTRUMENTS.banjo, written);
+  const fresh = renderFingering(f);
+  assert.equal((fresh.svg.match(/marker got/g) || []).length, 0);
+  assert.match(fresh.caption, /D5: .* · G5: /); // written names, low to high
+  const partly = renderFingering(f, [74]);
+  assert.equal((partly.svg.match(/marker got/g) || []).length, 1);
+  assert.equal((renderFingering(f, written).svg.match(/marker got/g) || []).length, 2);
+  // Piano keys already played are marked too.
+  assert.match(renderFingering(chordFingering(INSTRUMENTS.piano, [60, 64]), [60]).svg, /key white got/);
 });

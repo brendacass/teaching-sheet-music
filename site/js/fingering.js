@@ -129,7 +129,7 @@ function trumpet(valves) {
   };
 }
 
-function fretted(strings, positions, chord = null, missing = []) {
+function fretted(strings, positions, chord = null, missing = [], pitches = [], done = []) {
   // A chord shows one marker per pitch; a single note shows its best position.
   const markers = chord ? chord.filter(Boolean) : [positions[0]];
   const n = strings.length;
@@ -159,22 +159,25 @@ function fretted(strings, positions, chord = null, missing = []) {
     }
     s += `<text class="hole-label start" x="4" y="${sy(i) + 4}">${st.label}</text>`;
   });
+  const isDone = (m) => chord && done.includes(pitches[chord.indexOf(m)]); // already played: drawn green
   for (const m of markers) {
     const st = strings[m.string];
+    const got = isDone(m) ? ' got' : '';
     if (m.open) {
       const ox = st.startFret && st.startFret > minFret ? fx(st.startFret) - 10 : left - 9;
-      s += `<circle class="hole open marker" cx="${ox}" cy="${sy(m.string)}" r="6"/>`;
+      s += `<circle class="hole open marker${got}" cx="${ox}" cy="${sy(m.string)}" r="6"/>`;
     } else {
       const x = fx(m.fret) - fretW / 2;
-      s += `<circle class="hole closed marker" cx="${x}" cy="${sy(m.string)}" r="8"/>`;
+      s += `<circle class="hole closed marker${got}" cx="${x}" cy="${sy(m.string)}" r="8"/>`;
       if (m.fret <= 4) s += `<text class="finger-num" x="${x}" y="${sy(m.string) + 4}">${m.fret}</text>`;
     }
   }
   const describe = (p) => (p.open ? `open ${strings[p.string].name} string` : `${strings[p.string].name} string, fret ${p.fret}`);
   let caption;
   if (chord) {
-    const lowToHigh = markers.map(describe).join(' + ');
-    caption = `Play ${lowToHigh}.`;
+    // Name the note each position makes, low to high, so the caption reads against the staff.
+    const parts = chord.map((m, i) => (m ? `${noteName(pitches[i])}: ${describe(m)}` : null)).filter(Boolean);
+    caption = `Play ${parts.join(' · ')}.`;
     if (missing.length) caption += ` Not playable together on one string each: ${missing.map((w) => noteName(w)).join(', ')}.`;
   } else {
     const alt = positions.slice(1, 3).map(describe).join('; ');
@@ -198,7 +201,7 @@ export function renderFingering(fingering, done = []) {
     case 'recorder': return recorder(fingering.holes);
     case 'clarinet': return clarinet(fingering.keys);
     case 'trumpet': return trumpet(fingering.valves);
-    case 'fretted': return fretted(fingering.strings, fingering.positions, fingering.chord, fingering.missing);
+    case 'fretted': return fretted(fingering.strings, fingering.positions, fingering.chord, fingering.missing, fingering.pitches, done);
     default: return { svg: '', caption: '' };
   }
 }
