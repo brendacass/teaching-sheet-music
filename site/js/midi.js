@@ -29,6 +29,35 @@ class Reader {
 }
 
 /**
+ * After a meta or sysex event running status is cleared, so a well-formed next
+ * event is a delta time followed by a status byte (>= 0x80). Used to spot meta
+ * events whose declared length is wrong.
+ */
+function startsEvent(view, pos, end) {
+  if (pos >= end) return true;
+  let p = pos;
+  for (let i = 0; ; i++) {
+    if (p >= end || i === 4) return false;
+    if (!(view.getUint8(p++) & 0x80)) break;
+  }
+  return p < end && (view.getUint8(p) & 0x80) !== 0;
+}
+
+/**
+ * Some exporters write a text meta event (track name, lyric...) whose length
+ * byte is shorter than the text. If the declared length leaves the reader in
+ * the middle of the text, extend it to the first point where a real event
+ * starts. Longer-than-declared text only; anything else is left as written.
+ */
+function repairTextLength(view, start, len, end) {
+  if (startsEvent(view, start + len, end)) return len;
+  for (let extra = 1; extra <= 32 && start + len + extra <= end; extra++) {
+    if (startsEvent(view, start + len + extra, end)) return len + extra;
+  }
+  return len;
+}
+
+/**
  * Parse a MIDI file.
  * @param {ArrayBuffer} buffer
  * @returns {{ format, ppq, tempos, timeSignatures, keySignatures, tracks }}
@@ -75,8 +104,9 @@ export function parseMidi(buffer) {
 
       if (status === 0xff) {
         const type = r.u8();
-        const mlen = r.varlen();
+        let mlen = r.varlen();
         const start = r.pos;
+        if (type >= 0x01 && type <= 0x0f) mlen = repairTextLength(r.view, start, mlen, end);
         if (type === 0x03) track.name = r.str(mlen);
         else if (type === 0x51 && mlen === 3) {
           result.tempos.push({ tick, usPerQuarter: (r.u8() << 16) | (r.u8() << 8) | r.u8() });
@@ -145,19 +175,27 @@ export function parseMidi(buffer) {
  * and inner voices that begin underneath a held melody note are ignored. Overlaps
  * shorter than a 32nd note count as legato, not as a held note, and notes shorter
  * than a 128th are dropped (sample-library keyswitches, stray taps).
+ *
+ * With `chords: true` the notes that start together with a melody note are kept
+ * as well, in `pitches` (ascending, always including the melody note on top).
+ * "Together" allows for a slightly rolled or hand-played chord: onsets within a
+ * 32nd note of the first one. Without it every note has a single pitch, and
+ * onsets must match exactly.
  * @param {{pitch, startTick, durTicks}[]} notes sorted by startTick
  * @param {number} ppq
+ * @param {{chords?: boolean}} [opts]
  */
-export function skyline(notes, ppq) {
+export function skyline(notes, ppq, { chords = false } = {}) {
   const minTicks = Math.max(1, Math.round(ppq / 32));
   const legato = Math.round(ppq / 8);
+  const together = chords ? minTicks : 0;
   const src = notes.filter((n) => n.durTicks >= minTicks);
   const melody = [];
   let sounding = [];
   for (let i = 0; i < src.length;) {
     const t = src[i].startTick;
     const group = [];
-    while (i < src.length && src[i].startTick === t) group.push(src[i++]);
+    while (i < src.length && src[i].startTick - t <= together) group.push(src[i++]);
 
     sounding = sounding.filter((n) => n.startTick + n.durTicks - t > legato);
     const top = group.reduce((a, b) => (b.pitch > a.pitch || (b.pitch === a.pitch && b.durTicks > a.durTicks) ? b : a));
@@ -165,7 +203,9 @@ export function skyline(notes, ppq) {
     if (top.pitch >= heldMax) {
       const prev = melody[melody.length - 1];
       if (prev && prev.durTicks > t - prev.startTick) prev.durTicks = t - prev.startTick;
-      melody.push({ pitch: top.pitch, startTick: t, durTicks: top.durTicks });
+      const note = { pitch: top.pitch, startTick: t, durTicks: top.durTicks };
+      if (chords) note.pitches = [...new Set(group.map((n) => n.pitch))].sort((a, b) => a - b);
+      melody.push(note);
     }
     sounding.push(...group);
   }
@@ -256,6 +296,18 @@ export function getPart(midi, id) {
 export function extractMelody(midi, partId) {
   const part = getPart(midi, partId);
   return part ? part.melody : [];
+}
+
+/**
+ * The part as a line of chords: like `extractMelody`, but each note also carries
+ * `pitches`, everything that starts with it (see `skyline`). Single notes have a
+ * one-element `pitches`. The top of `pitches` is `pitch`.
+ */
+export function extractChords(midi, partId) {
+  const part = getPart(midi, partId);
+  if (!part) return [];
+  part.chords ??= skyline(part.notes, midi.ppq, { chords: true });
+  return part.chords;
 }
 
 /** Id of the part most likely to be the tune, or null when the file has no pitched notes. */

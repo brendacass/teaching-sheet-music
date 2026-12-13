@@ -5,14 +5,15 @@ import { noteName } from './music.js';
 
 const BLACK_KEYS = new Set([1, 3, 6, 8, 10]);
 
-function piano(key, onKey) {
-  const start = Math.floor((key - 6) / 12) * 12; // two octaves, note roughly centred
-  const end = start + 24;
+function piano(key, onKey, keys = [key], done = []) {
+  const lo = Math.min(...keys), hi = Math.max(...keys);
+  const start = Math.floor((lo - 6) / 12) * 12; // two octaves, notes roughly centred
+  const end = Math.max(start + 24, Math.ceil((hi + 6) / 12) * 12);
   const ww = 26, wh = 110, bw = 16, bh = 68;
   let whites = '', blacks = '', x = 0;
   for (let m = start; m <= end; m++) {
     const black = BLACK_KEYS.has(m % 12);
-    const active = m === key ? ' active' : '';
+    const active = done.includes(m) ? ' got' : keys.includes(m) ? ' active' : '';
     const attrs = `data-midi="${m}" class="key ${black ? 'black' : 'white'}${active}"`;
     if (black) {
       blacks += `<rect ${attrs} x="${x - bw / 2}" y="0" width="${bw}" height="${bh}" rx="2"/>`;
@@ -22,9 +23,10 @@ function piano(key, onKey) {
       x += ww;
     }
   }
+  const names = keys.map((k) => noteName(k)).join(' + ');
   return {
     svg: `<svg class="fingering piano" viewBox="-1 -1 ${x + 2} ${wh + 2}" role="img" aria-label="Piano keyboard">${whites}${blacks}</svg>`,
-    caption: `Press ${noteName(key)}${key === 60 ? ' (middle C)' : ''}.`,
+    caption: `Press ${names}${keys.length === 1 && key === 60 ? ' (middle C)' : ''}.`,
     interactive: !!onKey,
   };
 }
@@ -127,12 +129,17 @@ function trumpet(valves) {
   };
 }
 
-function fretted(strings, positions) {
-  const best = positions[0];
+function fretted(strings, positions, chord = null, missing = []) {
+  // A chord shows one marker per pitch; a single note shows its best position.
+  const markers = chord ? chord.filter(Boolean) : [positions[0]];
   const n = strings.length;
-  // Show at least 5 frets, and enough to see where a short string (banjo 5th) begins.
-  const span = Math.max(5, ...strings.map((st) => (st.startFret || 0) + 1));
-  const maxFret = Math.max(span, best.open ? 0 : best.fret + 1);
+  const fretted = markers.filter((p) => !p.open).map((p) => p.fret);
+  const hiFret = fretted.length ? Math.max(...fretted) : 0;
+  const loFret = fretted.length ? Math.min(...fretted) : 0;
+  // Show at least 5 frets, enough to see where a short string (banjo 5th) begins,
+  // and enough to hold the whole chord shape.
+  const span = Math.max(5, ...strings.map((st) => (st.startFret || 0) + 1), hiFret - loFret + 2);
+  const maxFret = Math.max(span, hiFret ? hiFret + 1 : 0);
   const minFret = Math.max(0, maxFret - span);
   const fretW = 46, strGap = 18, left = 40, top = 16;
   const frets = maxFret - minFret;
@@ -152,35 +159,46 @@ function fretted(strings, positions) {
     }
     s += `<text class="hole-label start" x="4" y="${sy(i) + 4}">${st.label}</text>`;
   });
-  const st = strings[best.string];
-  if (best.open) {
-    const ox = st.startFret && st.startFret > minFret ? fx(st.startFret) - 10 : left - 9;
-    s += `<circle class="hole open marker" cx="${ox}" cy="${sy(best.string)}" r="6"/>`;
-  } else {
-    const x = fx(best.fret) - fretW / 2;
-    s += `<circle class="hole closed marker" cx="${x}" cy="${sy(best.string)}" r="8"/>`;
-    if (best.fret <= 4) s += `<text class="finger-num" x="${x}" y="${sy(best.string) + 4}">${best.fret}</text>`;
+  for (const m of markers) {
+    const st = strings[m.string];
+    if (m.open) {
+      const ox = st.startFret && st.startFret > minFret ? fx(st.startFret) - 10 : left - 9;
+      s += `<circle class="hole open marker" cx="${ox}" cy="${sy(m.string)}" r="6"/>`;
+    } else {
+      const x = fx(m.fret) - fretW / 2;
+      s += `<circle class="hole closed marker" cx="${x}" cy="${sy(m.string)}" r="8"/>`;
+      if (m.fret <= 4) s += `<text class="finger-num" x="${x}" y="${sy(m.string) + 4}">${m.fret}</text>`;
+    }
   }
   const describe = (p) => (p.open ? `open ${strings[p.string].name} string` : `${strings[p.string].name} string, fret ${p.fret}`);
-  const alt = positions.slice(1, 3).map(describe).join('; ');
+  let caption;
+  if (chord) {
+    const lowToHigh = markers.map(describe).join(' + ');
+    caption = `Play ${lowToHigh}.`;
+    if (missing.length) caption += ` Not playable together on one string each: ${missing.map((w) => noteName(w)).join(', ')}.`;
+  } else {
+    const alt = positions.slice(1, 3).map(describe).join('; ');
+    caption = `Play ${describe(positions[0])}.${alt ? ` Also: ${alt}.` : ''}`;
+  }
   return {
     svg: `<svg class="fingering fretted" viewBox="0 0 ${fx(maxFret) + 10} ${sy(0) + 28}" role="img" aria-label="Fretboard">${s}</svg>`,
-    caption: `Play ${describe(best)}.${alt ? ` Also: ${alt}.` : ''}`,
+    caption,
   };
 }
 
 /**
- * @param fingering result of instrument.fingering(written) or null
+ * @param fingering result of instrument.fingering(written) or chordFingering(), or null
+ * @param done      piano keys (written pitches) of the chord already played
  * @returns {{ svg: string, caption: string }}
  */
-export function renderFingering(fingering) {
+export function renderFingering(fingering, done = []) {
   if (!fingering) return { svg: '', caption: 'This note is outside the fingering chart for this instrument.' };
   switch (fingering.kind) {
-    case 'piano': return piano(fingering.key, true);
+    case 'piano': return piano(fingering.key, true, fingering.keys, done);
     case 'recorder': return recorder(fingering.holes);
     case 'clarinet': return clarinet(fingering.keys);
     case 'trumpet': return trumpet(fingering.valves);
-    case 'fretted': return fretted(fingering.strings, fingering.positions);
+    case 'fretted': return fretted(fingering.strings, fingering.positions, fingering.chord, fingering.missing);
     default: return { svg: '', caption: '' };
   }
 }

@@ -67,3 +67,37 @@ test('clef choice', () => {
   assert.equal(chooseClef([60, 64, 67]), 'treble');
   assert.equal(chooseClef([40, 45], ['treble']), 'treble');
 });
+
+test('a chord becomes one notation note listing every pitch, low to high', () => {
+  const melody = [{ pitch: 67, pitches: [60, 64, 67], startTick: 0, durTicks: 480 }];
+  const { notes } = buildNotation(melody, { ppq: 480, timeSig: { num: 4, den: 4 }, keySf: 0 });
+  const n = notes[0];
+  assert.deepEqual(n.pitches, [60, 64, 67]);
+  assert.deepEqual(n.chord.map((c) => c.name), ['C4', 'E4', 'G4']);
+  assert.equal(n.name, 'C4 + E4 + G4');
+  assert.equal(n.sounding, 67);   // the top pitch still stands for the note
+  assert.equal(n.written, 67);
+});
+
+test('a plain note is a chord of one, so nothing downstream needs a special case', () => {
+  const { notes } = buildNotation([{ pitch: 61, startTick: 0, durTicks: 480 }], { ppq: 480, timeSig: { num: 4, den: 4 }, keySf: 0 });
+  assert.equal(notes[0].chord.length, 1);
+  assert.deepEqual(notes[0].pitches, [61]);
+  assert.equal(notes[0].name, 'C♯4');
+  assert.equal(notes[0].accidental, '♯');
+});
+
+test('chords transpose and apply bar-scoped accidentals per pitch', () => {
+  const q = 480;
+  const melody = [
+    { pitch: 66, pitches: [62, 66], startTick: 0, durTicks: q },        // D4 + F#4
+    { pitch: 66, pitches: [62, 66], startTick: q, durTicks: q },        // same bar: no repeat of the #
+    { pitch: 66, pitches: [62, 66], startTick: 4 * q, durTicks: q },    // next bar: the # returns
+  ];
+  const { notes } = buildNotation(melody, { ppq: q, timeSig: { num: 4, den: 4 }, keySf: 0 });
+  assert.deepEqual(notes.map((n) => n.chord.map((c) => c.accidental)), [[null, '♯'], [null, null], [null, '♯']]);
+  // B-flat trumpet reads a major second higher; octave shift moves every pitch.
+  const t = buildNotation(melody.slice(0, 1), { ppq: q, timeSig: { num: 4, den: 4 }, keySf: 0, writtenOffset: -2, octaveShift: 1 });
+  assert.deepEqual(t.notes[0].chord.map((c) => c.sounding), [74, 78]);
+  assert.deepEqual(t.notes[0].chord.map((c) => c.written), [76, 80]);
+});

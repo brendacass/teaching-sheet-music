@@ -123,7 +123,7 @@ export function quantizeDuration(quarters) {
 
 /**
  * Turn a melody (sounding pitches) into notes ready to draw for a given instrument.
- * @param melody   [{ pitch, startTick, durTicks }]
+ * @param melody   [{ pitch, startTick, durTicks, pitches? }]; `pitches` makes the note a chord
  * @param opts     { ppq, timeSig:{num,den}, keySf, writtenOffset, octaveShift, clef }
  *   writtenOffset: written pitch = sounding pitch - writtenOffset (e.g. 12 for recorder).
  */
@@ -139,25 +139,42 @@ export function buildNotation(melody, opts) {
   let lastMeasure = -1;
 
   for (const n of melody) {
-    const sounding = n.pitch + 12 * octaveShift;
-    const written = sounding - writtenOffset;
     const measure = Math.floor(n.startTick / measureTicks);
     if (measure !== lastMeasure) { barState = {}; lastMeasure = measure; }
-    const sp = spell(written, preferFlats);
-    const key = sp.letter + sp.octave;
-    const current = key in barState ? barState[key] : keyAlter[sp.letter];
-    let accidental = null;
-    if (sp.alter !== current) {
-      accidental = ACCIDENTAL_GLYPH[sp.alter];
-      barState[key] = sp.alter;
-    }
+    // A chord is every pitch that starts together, low to high; a plain note is a chord of one.
+    const pitches = n.pitches && n.pitches.length ? n.pitches : [n.pitch];
+    const chord = pitches.map((pitch) => {
+      const sounding = pitch + 12 * octaveShift;
+      const written = sounding - writtenOffset;
+      const sp = spell(written, preferFlats);
+      const key = sp.letter + sp.octave;
+      const current = key in barState ? barState[key] : keyAlter[sp.letter];
+      let accidental = null;
+      if (sp.alter !== current) {
+        accidental = ACCIDENTAL_GLYPH[sp.alter];
+        barState[key] = sp.alter;
+      }
+      return {
+        sounding,
+        written,
+        spelled: sp,
+        name: noteName(written, preferFlats),
+        soundingName: noteName(sounding, preferFlats),
+        accidental,
+      };
+    });
+    const top = chord[chord.length - 1];
+    // The note's own fields describe its top pitch (the melody note); `chord` and
+    // `pitches` carry the whole chord. `name` lists every pitch.
     notes.push({
-      sounding,
-      written,
-      spelled: sp,
-      name: noteName(written, preferFlats),
-      soundingName: noteName(sounding, preferFlats),
-      accidental,
+      sounding: top.sounding,
+      written: top.written,
+      spelled: top.spelled,
+      name: chord.map((c) => c.name).join(' + '),
+      soundingName: chord.map((c) => c.soundingName).join(' + '),
+      accidental: top.accidental,
+      chord,
+      pitches: chord.map((c) => c.sounding),
       measure,
       ...quantizeDuration(n.durTicks / ppq),
     });

@@ -109,6 +109,8 @@ svg.staff { display: block; }
 .note ellipse.hollow { fill: var(--panel); stroke: var(--staff); stroke-width: 1.6; }
 .note.current ellipse, .note.current .flag, .note.current .dot, .note.current .accidental { fill: var(--accent); }
 .note.current ellipse.hollow { fill: var(--panel); stroke: var(--accent); stroke-width: 2.2; }
+.note.current ellipse.got:not(.hollow) { fill: var(--good); }
+.note.current ellipse.got.hollow { stroke: var(--good); }
 .note.current .stem, .note.current .ledger { stroke: var(--accent); }
 .note.correct ellipse:not(.hollow), .note.correct .flag { fill: var(--good); }
 .note.correct ellipse.hollow { stroke: var(--good); }
@@ -164,6 +166,7 @@ svg.fingering.fretted { width: 100%; max-width: 360px; }
 .key.white { fill: #fdfcf9; stroke: var(--staff); stroke-width: 1; cursor: pointer; }
 .key.black { fill: #23211e; stroke: #23211e; cursor: pointer; }
 .key.active { fill: var(--accent); }
+.key.got { fill: var(--good); }
 .key.flash-good { fill: var(--good); }
 .key.flash-bad { fill: var(--bad); }
 .key-label { font-size: 9px; text-anchor: middle; fill: #6b665e; pointer-events: none; }

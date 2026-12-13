@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
-import { parseMidi, writeMidi, extractMelody, defaultPart, getPart, listParts, skyline, songMeta } from '../site/js/midi.js';
+import { parseMidi, writeMidi, extractMelody, extractChords, defaultPart, getPart, listParts, skyline, songMeta } from '../site/js/midi.js';
 
 const toBuffer = (u8) => u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength);
 
@@ -161,4 +161,78 @@ test('skyline ignores lower notes that start under a held melody note but follow
     { pitch: 67, startTick: 0, durTicks: 720 },
     { pitch: 72, startTick: 720, durTicks: 240 },
   ]);
+});
+
+test('tolerates a text meta event whose length is shorter than its text', () => {
+  const name = [...'Banjo gDGBD'].map((c) => c.charCodeAt(0));
+  const track = [
+    0x00, 0xff, 0x03, name.length - 1, ...name, // declared length is one byte short
+    0x00, 0xc0, 105,
+    0x00, 0x90, 60, 100,
+    0x60, 0x80, 60, 0,
+    0x00, 0xff, 0x2f, 0x00,
+  ];
+  const bytes = new Uint8Array([
+    0x4d, 0x54, 0x68, 0x64, 0, 0, 0, 6, 0, 0, 0, 1, 0, 96,
+    0x4d, 0x54, 0x72, 0x6b, 0, 0, 0, track.length, ...track,
+  ]);
+  const midi = parseMidi(toBuffer(bytes));
+  assert.equal(midi.tracks[0].name, 'Banjo gDGBD');
+  assert.deepEqual(midi.tracks[0].notes.map((n) => [n.pitch, n.startTick, n.durTicks]), [[60, 0, 96]]);
+});
+
+test('leaves a correct text meta length alone', () => {
+  const name = [...'Piano'].map((c) => c.charCodeAt(0));
+  const track = [0x00, 0xff, 0x03, name.length, ...name, 0x00, 0x90, 60, 100, 0x10, 0x80, 60, 0, 0x00, 0xff, 0x2f, 0x00];
+  const bytes = new Uint8Array([
+    0x4d, 0x54, 0x68, 0x64, 0, 0, 0, 6, 0, 0, 0, 1, 0, 96,
+    0x4d, 0x54, 0x72, 0x6b, 0, 0, 0, track.length, ...track,
+  ]);
+  const midi = parseMidi(toBuffer(bytes));
+  assert.equal(midi.tracks[0].name, 'Piano');
+  assert.equal(midi.tracks[0].notes.length, 1);
+});
+
+test('skyline keeps only the top note unless asked for chords', () => {
+  const notes = [60, 64, 67].map((pitch) => ({ pitch, startTick: 0, durTicks: 480 }));
+  assert.deepEqual(skyline(notes, 480), [{ pitch: 67, startTick: 0, durTicks: 480 }]);
+  assert.deepEqual(skyline(notes, 480, { chords: true }), [{ pitch: 67, startTick: 0, durTicks: 480, pitches: [60, 64, 67] }]);
+});
+
+test('chords: a slightly rolled chord is one chord, a later note is not', () => {
+  const q = 480;
+  const notes = [
+    { pitch: 60, startTick: 0, durTicks: q },
+    { pitch: 64, startTick: 6, durTicks: q },   // 6 ticks late: same chord
+    { pitch: 67, startTick: 12, durTicks: q },
+    { pitch: 62, startTick: q, durTicks: q },   // next beat: its own note
+    { pitch: 62, startTick: q, durTicks: q },   // doubled: counted once
+  ];
+  const line = skyline(notes, q, { chords: true });
+  assert.deepEqual(line.map((n) => n.pitches), [[60, 64, 67], [62]]);
+  assert.deepEqual(line.map((n) => n.pitch), [67, 62]);
+  // Without chords the staggered onsets stay separate notes, as before.
+  assert.deepEqual(skyline(notes, q).map((n) => n.startTick), [0, 6, 12, q]);
+});
+
+test('chords: notes starting under a held melody note are still left out', () => {
+  const q = 480;
+  const notes = [
+    { pitch: 72, startTick: 0, durTicks: 4 * q },
+    { pitch: 48, startTick: q, durTicks: q },
+    { pitch: 52, startTick: q, durTicks: q },
+  ];
+  assert.deepEqual(skyline(notes, q, { chords: true }).map((n) => n.pitches), [[72]]);
+});
+
+test('extractChords reads a part as chords and leaves extractMelody alone', () => {
+  const q = 480;
+  const chords = [0, 1].flatMap((i) => [60, 64, 67].map((pitch) => ({ pitch, startTick: i * q, durTicks: q })));
+  const bytes = writeMidi({ ppq: q, bpm: 120, keySf: 0, timeSig: { num: 4, den: 4 }, name: 'Chords', notes: chords });
+  const midi = parseMidi(toBuffer(bytes));
+  const id = defaultPart(midi);
+  assert.deepEqual(extractChords(midi, id).map((n) => n.pitches), [[60, 64, 67], [60, 64, 67]]);
+  assert.deepEqual(extractMelody(midi, id).map((n) => n.pitch), [67, 67]);
+  assert.ok(extractMelody(midi, id).every((n) => !('pitches' in n)));
+  assert.deepEqual(extractChords(midi, 'nope'), []);
 });

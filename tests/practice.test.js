@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { PracticeSession, autoOctaveShift } from '../site/js/practice.js';
-import { INSTRUMENTS, guitarPositions, frettedPositions, BANJO_STRINGS } from '../site/js/instruments.js';
+import { PracticeSession, autoOctaveShift, chordTargets } from '../site/js/practice.js';
+import { INSTRUMENTS, guitarPositions, frettedPositions, frettedChord, chordFingering, BANJO_STRINGS, GUITAR_STRINGS } from '../site/js/instruments.js';
 
 test('session advances only on the right note', () => {
   const s = new PracticeSession([{ sounding: 60 }, { sounding: 64 }]);
@@ -71,4 +71,84 @@ test('banjo: open G tuning and the short 5th string', () => {
   assert.deepEqual(pos(55)[0], { string: 2, fret: 0, open: true });  // G3 = open 3rd
   assert.deepEqual(pos(52)[0], { string: 1, fret: 2, open: false }); // E3 = 4th string fret 2
   assert.equal(INSTRUMENTS.banjo.fingering(61), null);               // below open 4th (written)
+});
+
+const chordNote = { sounding: 67, pitches: [60, 64, 67] };
+
+test('chord: every pitch is needed, in any order, and only then does it advance', () => {
+  const s = new PracticeSession([chordNote, { sounding: 62 }]);
+  assert.deepEqual(s.targets, [60, 64, 67]);
+  assert.equal(s.play(64), 'partial');
+  assert.deepEqual(s.gotPitches, [64]);
+  assert.deepEqual(s.remaining, [60, 67]);
+  assert.equal(s.index, 0);
+  assert.equal(s.play(67), 'partial');
+  assert.equal(s.play(60), 'correct');
+  assert.equal(s.index, 1);
+  assert.deepEqual(s.gotPitches, []);
+  assert.equal(s.results[0].status, 'correct'); // no wrong notes on the way
+});
+
+test('chord: a wrong note counts as a mistake but keeps what was already played', () => {
+  const s = new PracticeSession([chordNote]);
+  assert.equal(s.play(60), 'partial');
+  assert.equal(s.play(61), 'wrong');
+  assert.equal(s.mistakes, 1);
+  assert.deepEqual(s.gotPitches, [60]);
+  assert.equal(s.play(64), 'partial');
+  assert.equal(s.play(67), 'correct');
+  assert.equal(s.results[0].status, 'corrected');
+  assert.equal(s.play(60), 'done');
+});
+
+test('chord: a pitch already played does not count twice', () => {
+  const s = new PracticeSession([chordNote]);
+  assert.equal(s.play(60), 'partial');
+  assert.equal(s.play(60), 'wrong');
+  assert.deepEqual(s.remaining, [64, 67]);
+});
+
+test('chord: top-only judging (a microphone) asks for the top pitch alone', () => {
+  const s = new PracticeSession([chordNote], { topOnly: true });
+  assert.deepEqual(s.targets, [67]);
+  assert.equal(s.play(67), 'correct');
+  assert.deepEqual(chordTargets(chordNote), [60, 64, 67]);
+  assert.deepEqual(chordTargets(chordNote, true), [67]);
+  assert.deepEqual(chordTargets({ sounding: 62 }), [62]);
+});
+
+test('chord: accept-any-octave matches each pitch class; skip and back clear progress', () => {
+  const s = new PracticeSession([chordNote, { sounding: 62 }], { ignoreOctave: true });
+  assert.equal(s.play(72), 'partial'); // C5 for C4
+  assert.deepEqual(s.gotPitches, [60]);
+  s.skip();
+  assert.deepEqual(s.gotPitches, []);
+  s.back();
+  assert.deepEqual(s.gotPitches, []);
+  assert.equal(s.results[0].status, 'pending');
+});
+
+test('fretted chord: one pitch per string, within reach of one hand', () => {
+  // Open C major on guitar: C3 E3 G3 C4 E4 (sounding).
+  const lists = [48, 52, 55, 60, 64].map(guitarPositions);
+  const chosen = frettedChord(lists);
+  assert.ok(chosen.every(Boolean));
+  assert.equal(new Set(chosen.map((p) => p.string)).size, chosen.length);
+  const frets = chosen.filter((p) => !p.open).map((p) => p.fret);
+  assert.ok(Math.max(...frets) - Math.min(...frets) <= 3);
+  // Two copies of the same pitch cannot both use the only string that reaches it.
+  const low = frettedChord([guitarPositions(40), guitarPositions(40)]);
+  assert.ok(low.some((p) => p === null));
+});
+
+test('chordFingering: piano lights every key; one-note instruments show the top note', () => {
+  assert.deepEqual(chordFingering(INSTRUMENTS.piano, [60, 64, 67]).keys, [60, 64, 67]);
+  assert.equal(chordFingering(INSTRUMENTS.piano, [60]).key, 60);
+  const rec = chordFingering(INSTRUMENTS.recorder, [72, 76]);
+  assert.deepEqual(rec, INSTRUMENTS.recorder.fingering(76));
+  const banjo = chordFingering(INSTRUMENTS.banjo, [62 + 12, 67 + 12]);
+  assert.equal(banjo.kind, 'fretted');
+  assert.equal(banjo.chord.length, 2);
+  assert.equal(INSTRUMENTS.recorder.polyphonic, undefined);
+  assert.equal(INSTRUMENTS.piano.polyphonic, true);
 });
