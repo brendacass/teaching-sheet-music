@@ -46,6 +46,38 @@ function accidentalGlyph(x, pos, glyph, cls) {
   return `<text class="accidental ${cls}" x="${x}" y="${y(pos) + 6}">${glyph}</text>`;
 }
 
+/** A rest, drawn from shapes so it sits right whatever musical-symbol font the device has. */
+function restShape(x, rest) {
+  let out = '';
+  switch (rest.type) {
+    case 'whole': // a block hanging from the fourth line
+      out += `<rect class="rest-fill" x="${x - 6.5}" y="${y(6)}" width="13" height="5"/>`;
+      break;
+    case 'half': // a block sitting on the middle line
+      out += `<rect class="rest-fill" x="${x - 6.5}" y="${y(4) - 5}" width="13" height="5"/>`;
+      break;
+    case 'quarter': { // the zigzag with a hook
+      const t = y(7);
+      out += `<path class="rest-line" d="M${x - 3},${t} L${x + 3},${t + 9} L${x - 3},${t + 18} C${x + 4},${t + 20} ${x + 5},${t + 29} ${x},${t + 32} C${x + 4},${t + 24} ${x - 4},${t + 23} ${x - 2},${t + 29}"/>`;
+      break;
+    }
+    default: { // eighth and sixteenth: a slanted stem with one or two flags
+      const flags = rest.type === 'sixteenth' ? 2 : 1;
+      const top = y(5.5);
+      const bottom = y(5.5 - 2 - flags);
+      out += `<line class="rest-line" x1="${x + 3.5}" x2="${x - 1.5 - (flags - 1) * 2}" y1="${top}" y2="${bottom}"/>`;
+      for (let f = 0; f < flags; f++) {
+        const cy = y(5) + f * 10;
+        const cx = x - 3.5 - f * 2.2;
+        out += `<circle class="rest-fill" cx="${cx}" cy="${cy}" r="2.5"/>`;
+        out += `<path class="rest-line thin" d="M${cx + 1},${cy + 1} Q${cx + 6},${cy + 1} ${x + 3.8 - f * 2.2},${cy - 5}"/>`;
+      }
+    }
+  }
+  for (let d = 0; d < rest.dots; d++) out += `<circle class="rest-fill" cx="${x + 10 + d * 5}" cy="${y(5)}" r="1.9"/>`;
+  return `<g class="rest ${rest.type}" data-rest="true">${out}</g>`;
+}
+
 /**
  * Where everything in one note or chord goes, relative to its x. Heads that sit a
  * step or less apart would overlap, so the one further from the stem's far end
@@ -92,15 +124,31 @@ function layout(notation, clef, current) {
   const keyGlyphs = keySignatureGlyphs(notation.keySf, clef);
   let x = 56 + keyGlyphs.length * 11 + 34;
   const xs = [];
+  const restXs = [];
   const bars = [];
+  const rests = notation.rests || [];
   let lastMeasure = notation.notes.length ? notation.notes[0].measure : 0;
-  notation.notes.forEach((n, i) => {
-    if (n.measure !== lastMeasure) {
+  const crossBar = (measure) => {
+    if (measure !== lastMeasure) {
       x += 6;
       bars.push(x);
       x += 18;
-      lastMeasure = n.measure;
+      lastMeasure = measure;
     }
+  };
+  let r = 0;
+  const placeRests = (before) => {
+    for (; r < rests.length && rests[r].before <= before; r++) {
+      crossBar(rests[r].measure);
+      x += 10;
+      restXs.push(x);
+      x += 26 + 14 * Math.sqrt(rests[r].beats);
+    }
+  };
+  if (rests.length && rests[0].before === 0) lastMeasure = rests[0].measure;
+  notation.notes.forEach((n, i) => {
+    placeRests(i);
+    crossBar(n.measure);
     const g = noteGeometry(n, clef);
     if (g.columns) x += 10 * g.columns + g.left;
     x += 10;
@@ -108,8 +156,9 @@ function layout(notation, clef, current) {
     x += 26 + g.right + 14 * Math.sqrt(n.beats);
     if (i === current) x += 34;
   });
+  placeRests(Infinity);
   bars.push(x + 6);
-  return { xs, bars, width: x + 40, keyGlyphs };
+  return { xs, restXs, bars, width: x + 40, keyGlyphs };
 }
 
 /**
@@ -120,7 +169,7 @@ function layout(notation, clef, current) {
  */
 export function renderStaff(notation, state) {
   const { clef, current, results, played, got = [] } = state;
-  const { xs, bars, width, keyGlyphs } = layout(notation, clef, current);
+  const { xs, restXs, bars, width, keyGlyphs } = layout(notation, clef, current);
   let s = `<svg class="staff" xmlns="http://www.w3.org/2000/svg" width="${width}" height="${HEIGHT}" viewBox="0 0 ${width} ${HEIGHT}" role="img" aria-label="Sheet music">`;
 
   // Highlight band behind the current note.
@@ -153,6 +202,8 @@ export function renderStaff(notation, state) {
     s += `<line class="barline" x1="${bx}" x2="${bx}" y1="${y(8)}" y2="${y(0)}"/>`;
     if (last) s += `<line class="barline final" x1="${bx + 5}" x2="${bx + 5}" y1="${y(8)}" y2="${y(0)}"/>`;
   });
+
+  (notation.rests || []).forEach((rest, i) => { s += restShape(restXs[i], rest); });
 
   notation.notes.forEach((n, i) => {
     const g = noteGeometry(n, clef);

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   spell, noteName, parseNoteName, staffPosition, keyAlterations, transposeKey,
-  quantizeDuration, buildNotation, chooseClef, freqToMidi, midiToFreq,
+  quantizeDuration, buildNotation, chooseClef, freqToMidi, midiToFreq, splitRest,
 } from '../site/js/music.js';
 
 test('note names and parsing round-trip', () => {
@@ -100,4 +100,59 @@ test('chords transpose and apply bar-scoped accidentals per pitch', () => {
   const t = buildNotation(melody.slice(0, 1), { ppq: q, timeSig: { num: 4, den: 4 }, keySf: 0, writtenOffset: -2, octaveShift: 1 });
   assert.deepEqual(t.notes[0].chord.map((c) => c.sounding), [74, 78]);
   assert.deepEqual(t.notes[0].chord.map((c) => c.written), [76, 80]);
+});
+
+const label = (rests) => rests.map((r) => (r.measureRest ? 'bar' : r.type + (r.dots ? '.' : '')));
+
+test('rests: a bar of silence is a whole-bar rest, whatever the meter', () => {
+  assert.deepEqual(label(splitRest(0, 16, 16)), ['bar']);
+  assert.deepEqual(label(splitRest(0, 12, 12)), ['bar']); // 3/4
+  assert.equal(splitRest(16, 16, 16)[0].measure, 1);
+});
+
+test('rests: split at bar lines and start on a multiple of their own length', () => {
+  assert.deepEqual(label(splitRest(4, 12, 16)), ['quarter', 'half']);          // beats 2-4
+  assert.deepEqual(label(splitRest(12, 8, 16)), ['quarter', 'quarter']);       // across the bar line
+  assert.deepEqual(splitRest(12, 8, 16).map((r) => r.measure), [0, 1]);
+  assert.deepEqual(label(splitRest(0, 12, 16)), ['half.']);                    // fits exactly: dotted
+  assert.deepEqual(label(splitRest(4, 6, 16)), ['quarter.']);
+  assert.deepEqual(label(splitRest(0, 40, 16)), ['bar', 'bar', 'half']);
+  assert.equal(splitRest(4, 4, 16)[0].beats, 1);
+});
+
+test('rests: a note shorter than most of its interval is followed by a rest for the remainder', () => {
+  const q = 480;
+  // quarter note, then 1 beat of silence, then a note on beat 3
+  const melody = [{ pitch: 60, startTick: 0, durTicks: q }, { pitch: 62, startTick: 2 * q, durTicks: q }];
+  const { notes, rests } = buildNotation(melody, { ppq: q, timeSig: { num: 4, den: 4 }, keySf: 0 });
+  assert.equal(notes.length, 2);               // rests never enter the notes
+  assert.deepEqual(label(rests), ['quarter']);
+  assert.equal(rests[0].before, 1);            // between note 0 and note 1
+  assert.equal(notes[0].type, 'quarter');
+});
+
+test('rests: legato playing (the note fills most of the interval) gets none', () => {
+  const q = 480;
+  const gate = (frac) => [0, 1, 2].map((i) => ({ pitch: 60, startTick: i * q, durTicks: Math.round(q * frac) }));
+  for (const frac of [1, 0.95, 0.8, 0.7]) {
+    const { notes, rests } = buildNotation(gate(frac), { ppq: q, timeSig: { num: 4, den: 4 }, keySf: 0 });
+    assert.equal(rests.length, 0, `gate ${frac}`);
+    // The last note has no next note to measure its interval against, so only the first two are checked.
+    assert.ok(notes.slice(0, 2).every((n) => n.type === 'quarter'), `gate ${frac}`);
+  }
+  // staccato: an eighth note, then an eighth rest
+  const stac = buildNotation(gate(0.5), { ppq: q, timeSig: { num: 4, den: 4 }, keySf: 0 });
+  assert.deepEqual(stac.notes.map((n) => n.type), ['eighth', 'eighth', 'eighth']);
+  assert.deepEqual(label(stac.rests), ['eighth', 'eighth']); // none after the last note
+});
+
+test('rests: a song that starts late opens with rests; a long held note is not turned into rests', () => {
+  const q = 480;
+  const late = buildNotation([{ pitch: 60, startTick: 5 * q, durTicks: q }], { ppq: q, timeSig: { num: 4, den: 4 }, keySf: 0 });
+  assert.deepEqual(label(late.rests), ['bar', 'quarter']);
+  assert.deepEqual(late.rests.map((r) => r.before), [0, 0]);
+  const held = buildNotation([{ pitch: 60, startTick: 0, durTicks: 7 * q }, { pitch: 62, startTick: 8 * q, durTicks: q }],
+    { ppq: q, timeSig: { num: 4, den: 4 }, keySf: 0 });
+  assert.equal(held.rests.length, 0);          // held for most of the gap: sustained, not silent
+  assert.equal(held.notes[0].type, 'whole');
 });

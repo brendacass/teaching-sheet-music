@@ -119,11 +119,66 @@ export function quantizeDuration(quarters) {
   return { ...best };
 }
 
+// --- Rests ------------------------------------------------------------------
+//
+// Time is counted in sixteenths ("units", u) so rest arithmetic stays in integers.
+
+const REST_VALUES = [
+  { u: 16, type: 'whole', dots: 0, base: 16 },
+  { u: 12, type: 'half', dots: 1, base: 8 },
+  { u: 8, type: 'half', dots: 0, base: 8 },
+  { u: 6, type: 'quarter', dots: 1, base: 4 },
+  { u: 4, type: 'quarter', dots: 0, base: 4 },
+  { u: 3, type: 'eighth', dots: 1, base: 2 },
+  { u: 2, type: 'eighth', dots: 0, base: 2 },
+  { u: 1, type: 'sixteenth', dots: 0, base: 1 },
+];
+
+/**
+ * Write a stretch of silence as rests, never across a bar line. A rest that fills
+ * its bar is a whole-bar rest (a whole rest in any time signature). Otherwise a
+ * rest is as long as possible while starting on a multiple of its own length, so
+ * three beats of rest starting on beat 2 read as quarter + half, not half + quarter.
+ * @param {number} startU  where the silence starts, in sixteenths from the song start
+ * @param {number} lenU    how long it lasts
+ * @param {number} measureU  length of a bar
+ * @returns {{measure, type, dots, beats, measureRest}[]}
+ */
+export function splitRest(startU, lenU, measureU) {
+  const out = [];
+  let pos = startU, left = lenU;
+  while (left > 0) {
+    const measure = Math.floor(pos / measureU);
+    const offset = pos - measure * measureU;
+    const room = Math.min(left, measureU - offset);
+    if (offset === 0 && room === measureU) {
+      out.push({ measure, type: 'whole', dots: 0, beats: measureU / 4, measureRest: true });
+    } else {
+      let q = offset, r = room;
+      while (r > 0) {
+        const v = REST_VALUES.find((c) => c.u === r && q % c.base === 0)
+          || REST_VALUES.find((c) => !c.dots && c.u <= r && q % c.u === 0);
+        out.push({ measure, type: v.type, dots: v.dots, beats: v.u / 4, measureRest: false });
+        q += v.u;
+        r -= v.u;
+      }
+    }
+    pos += room;
+    left -= room;
+  }
+  return out;
+}
+
+/** A note shorter than this fraction of the time to the next note is followed by a rest; longer is just legato. */
+const LEGATO = 0.7;
+
 // --- Building the notation model -------------------------------------------
 
 /**
  * Turn a melody (sounding pitches) into notes ready to draw for a given instrument.
  * @param melody   [{ pitch, startTick, durTicks, pitches? }]; `pitches` makes the note a chord
+ * @returns {{ notes, rests, keySf, preferFlats, timeSig }}  `rests` are kept apart from `notes` so a
+ *          note's index is still its place in `melody`
  * @param opts     { ppq, timeSig:{num,den}, keySf, writtenOffset, octaveShift, clef }
  *   writtenOffset: written pitch = sounding pitch - writtenOffset (e.g. 12 for recorder).
  */
@@ -135,10 +190,17 @@ export function buildNotation(melody, opts) {
   const measureTicks = ppq * 4 * (timeSig.num / timeSig.den);
   const keyAlter = keyAlterations(keySf);
   const notes = [];
+  const rests = []; // each has `before`: the index of the note it comes just before
+  const unit = (tick) => Math.round((tick * 4) / ppq);
+  const measureU = Math.round(measureTicks * 4 / ppq);
   let barState = {};
   let lastMeasure = -1;
 
-  for (const n of melody) {
+  if (melody.length && unit(melody[0].startTick) > 0) {
+    for (const r of splitRest(0, unit(melody[0].startTick), measureU)) rests.push({ ...r, before: 0 });
+  }
+
+  for (const [i, n] of melody.entries()) {
     const measure = Math.floor(n.startTick / measureTicks);
     if (measure !== lastMeasure) { barState = {}; lastMeasure = measure; }
     // A chord is every pitch that starts together, low to high; a plain note is a chord of one.
@@ -164,6 +226,22 @@ export function buildNotation(melody, opts) {
       };
     });
     const top = chord[chord.length - 1];
+
+    // Written length. A note that runs on into the next one (most of the way, as
+    // legato playing does) gets the whole interval; a shorter one keeps its own
+    // length and the rest of the interval becomes rests.
+    let duration = quantizeDuration(n.durTicks / ppq);
+    let gapU = 0;
+    const next = melody[i + 1];
+    if (next) {
+      const interval = next.startTick - n.startTick;
+      if (n.durTicks >= LEGATO * interval) {
+        if (interval <= 4 * ppq) duration = quantizeDuration(interval / ppq);
+      } else {
+        gapU = unit(next.startTick) - unit(n.startTick) - Math.round(duration.beats * 4);
+      }
+    }
+
     // The note's own fields describe its top pitch (the melody note); `chord` and
     // `pitches` carry the whole chord. `name` lists every pitch.
     notes.push({
@@ -176,10 +254,15 @@ export function buildNotation(melody, opts) {
       chord,
       pitches: chord.map((c) => c.sounding),
       measure,
-      ...quantizeDuration(n.durTicks / ppq),
+      ...duration,
     });
+    if (gapU > 0) {
+      for (const r of splitRest(unit(n.startTick) + Math.round(duration.beats * 4), gapU, measureU)) {
+        rests.push({ ...r, before: i + 1 });
+      }
+    }
   }
-  return { notes, keySf, preferFlats, timeSig };
+  return { notes, rests, keySf, preferFlats, timeSig };
 }
 
 /** Choose treble or bass clef for a set of written pitches. */
