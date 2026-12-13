@@ -124,9 +124,45 @@ export function frettedPositions(strings, sounding) {
 
 export const guitarPositions = (sounding) => frettedPositions(GUITAR_STRINGS, sounding);
 
+/**
+ * Choose a position for each pitch of a chord on a fretted instrument, one pitch
+ * per string and a hand-sized stretch of frets. Returns, for each entry of
+ * `positionLists` (the output of `frettedPositions` for one pitch), its chosen
+ * position, or null where the pitch cannot be fitted in.
+ */
+export function frettedChord(positionLists) {
+  const lists = positionLists.slice(0, 6).map((l) => l.slice(0, 5));
+  let best = null;
+  const choice = [];
+  const visit = (i, used, cost) => {
+    if (best && cost >= best.cost) return;
+    if (i === lists.length) {
+      const frets = choice.filter((p) => p && !p.open).map((p) => p.fret);
+      const span = frets.length ? Math.max(...frets) - Math.min(...frets) : 0;
+      const total = cost + span * 2 + (span > 4 ? 50 : 0);
+      if (!best || total < best.cost) best = { cost: total, choice: [...choice] };
+      return;
+    }
+    lists[i].forEach((p, rank) => {
+      if (used.has(p.string)) return;
+      choice[i] = p;
+      used.add(p.string);
+      visit(i + 1, used, cost + rank);
+      used.delete(p.string);
+    });
+    choice[i] = null; // leave this pitch out
+    visit(i + 1, used, cost + 1000);
+  };
+  visit(0, new Set(), 0);
+  const out = best ? best.choice : lists.map(() => null);
+  while (out.length < positionLists.length) out.push(null);
+  return out;
+}
+
 export const INSTRUMENTS = {
   piano: {
     id: 'piano',
+    polyphonic: true,
     name: 'Piano / keyboard',
     writtenOffset: 0,
     range: [21, 108],
@@ -159,6 +195,7 @@ export const INSTRUMENTS = {
   },
   guitar: {
     id: 'guitar',
+    polyphonic: true,
     name: 'Guitar (standard tuning)',
     writtenOffset: -12,
     range: [52, 88],
@@ -170,6 +207,7 @@ export const INSTRUMENTS = {
   },
   banjo: {
     id: 'banjo',
+    polyphonic: true,
     name: 'Banjo (5-string, open G)',
     writtenOffset: -12,
     range: [62, 89],
@@ -180,3 +218,21 @@ export const INSTRUMENTS = {
     },
   },
 };
+
+/**
+ * Fingering for everything that sounds at once. A single pitch, or an instrument
+ * that plays one note at a time, gets its normal chart (the top pitch, for a chord).
+ * @param inst     an entry of INSTRUMENTS
+ * @param written  written pitches, low to high
+ */
+export function chordFingering(inst, written) {
+  const top = inst.fingering(written[written.length - 1]);
+  if (written.length < 2 || !inst.polyphonic || !top) return top;
+  const all = written.map((w) => inst.fingering(w));
+  if (top.kind === 'piano') return { ...top, keys: all.map((f) => f.key) };
+  if (top.kind === 'fretted') {
+    const chord = frettedChord(all.map((f) => (f ? f.positions : [])));
+    return { ...top, chord, missing: written.filter((_, i) => !chord[i]) };
+  }
+  return top;
+}

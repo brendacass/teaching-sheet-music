@@ -3,8 +3,9 @@ A web app that loads sheet music defined in Midi, listens for your playing, show
 
 ## Features
 
-- **MIDI in, notation out.** Load a bundled song or open any `.mid` file. The app splits the file into parts (one per instrument/channel, so single-track files with several instruments work too), picks the part that looks most like a melody (you can choose another from the Part menu), reduces it to a single line, and draws it on a staff with clef, key signature, time signature, bar lines, and accidentals that follow bar rules.
+- **MIDI in, notation out.** Load a bundled song or open any `.mid` file. The app splits the file into parts (one per instrument/channel, so single-track files with several instruments work too), picks the part that looks most like a melody (you can choose another from the Part menu), reduces it to a single line (or, on piano, guitar and banjo, a line of chords), and draws it on a staff with clef, key signature, time signature, bar lines, and accidentals that follow bar rules.
 - **Play along with the band.** Press **▶ Play along** and the song runs at tempo after a one-bar count-in: the other parts of the MIDI file play as backing (each with a synth voice matched to its General MIDI instrument), the staff follows along, and every note is judged on pitch *and* timing (on time, early or late). Choose a slower speed (50–100%) to practise, and optionally turn on a click or a melody guide that plays your own part. With a microphone, **use headphones** so it doesn't hear the backing.
+- **Chords.** On piano, guitar and banjo the *Chords* box (on by default) keeps every note that starts together with a melody note, so a chord is drawn as stacked noteheads on one stem, with seconds placed either side of the stem and accidentals in columns. A chord is right once all its notes have been played, in any order, and the notes you have played turn green while you finish it. In a play-along all of a chord's notes must land inside its timing window. The fingering panel lights every piano key of the chord, and for guitar and banjo it picks one string per note within a hand's reach. A microphone hears one note at a time, so with only a microphone a chord is judged on its top note (the staff still shows the whole chord); use a MIDI keyboard or the on-screen keys to be judged on all of it. Recorder, trumpet and clarinet play one note at a time, so they get the melody only.
 - **Listens to you play.** It detects pitch from the microphone with the YIN algorithm, or reads note-ons from a Web MIDI keyboard. When Piano is selected you can also click the on-screen keys.
 - **Shows what you played next to what was written.** The note you played appears as a red ghost note beside the highlighted note, with a "too high", "too low" or "wrong octave" hint and a cents tuner. A correct note turns green and the app moves to the next one.
 - **Fingering charts** for piano (key highlight), soprano recorder (baroque fingering), B♭ trumpet (valves), B♭ clarinet (Boehm/French system, E3–C6 written), guitar, and 5-string banjo in open G (gDGBD). For guitar and banjo it shows string and fret, preferring open strings and low frets.
@@ -28,7 +29,7 @@ Browsers only allow microphone access on `localhost` or HTTPS, and GitHub Pages 
 npm test             # node --test, no dependencies
 ```
 
-The tests cover MIDI parsing (running status, velocity-0 note-offs, chords), part splitting and melody extraction for multi-instrument files, tempo maps and play-along timing judgement, notation (staff positions, key signatures, transposition, bar-scoped accidentals), pitch detection on synthetic tones, the onset tracker, practice-session logic, and fingering-chart coverage.
+The tests cover MIDI parsing (running status, velocity-0 note-offs, chords, bad text-event lengths), part splitting and melody extraction for multi-instrument files, tempo maps and play-along timing judgement, notation (staff positions, key signatures, transposition, bar-scoped accidentals, chords and their staff layout), pitch detection on synthetic tones, the onset tracker, practice-session logic (including chords), and fingering-chart coverage.
 
 ## Deploying to GitHub Pages
 
@@ -57,7 +58,9 @@ The tests cover MIDI parsing (running status, velocity-0 note-offs, chords), par
 
 ## Known limitations (first pass)
 
-- Single melody line only. Rests aren't drawn, eighth notes use flags rather than beams, and the first time and key signature apply to the whole song.
+- One line of notes or chords only: the melody, plus whatever starts together with it. Other voices that move under a held melody note are left out, and a chord's notes all take the melody note's length. Rests aren't drawn, eighth notes use flags rather than beams, there is no grand staff for piano (one clef is chosen for the whole part, so wide chords use many ledger lines), and the first time and key signature apply to the whole song.
+- Chords are grouped from notes that start within a 32nd note of each other; a slower roll or arpeggio shows as separate notes. In a play-along a chord with a note missing when its window closes counts as wrong.
+- Guitar and banjo chords are fitted to one string per note, with no barre or open-string-ringing logic; if a chord can't be fitted, the caption names the notes left out.
 - Play-along timing on a microphone depends on the device: the app can't know how long the signal takes to reach it, so it assumes 100 ms, adjustable under *Microphone check → Mic timing delay*. If notes are marked early, raise it; if late, lower it. A MIDI keyboard needs no adjustment. Bluetooth headphones add delay the app can only partly detect.
 - Backing is a simple built-in synth, and drum parts (channel 10) are not played. A tempo map is honoured, but only the first time signature is used for the count-in and click.
 - Pitch detection is monophonic. Repeated notes on the mic need a clear re-articulation (a gap or a tongued restart).

@@ -175,19 +175,27 @@ export function parseMidi(buffer) {
  * and inner voices that begin underneath a held melody note are ignored. Overlaps
  * shorter than a 32nd note count as legato, not as a held note, and notes shorter
  * than a 128th are dropped (sample-library keyswitches, stray taps).
+ *
+ * With `chords: true` the notes that start together with a melody note are kept
+ * as well, in `pitches` (ascending, always including the melody note on top).
+ * "Together" allows for a slightly rolled or hand-played chord: onsets within a
+ * 32nd note of the first one. Without it every note has a single pitch, and
+ * onsets must match exactly.
  * @param {{pitch, startTick, durTicks}[]} notes sorted by startTick
  * @param {number} ppq
+ * @param {{chords?: boolean}} [opts]
  */
-export function skyline(notes, ppq) {
+export function skyline(notes, ppq, { chords = false } = {}) {
   const minTicks = Math.max(1, Math.round(ppq / 32));
   const legato = Math.round(ppq / 8);
+  const together = chords ? minTicks : 0;
   const src = notes.filter((n) => n.durTicks >= minTicks);
   const melody = [];
   let sounding = [];
   for (let i = 0; i < src.length;) {
     const t = src[i].startTick;
     const group = [];
-    while (i < src.length && src[i].startTick === t) group.push(src[i++]);
+    while (i < src.length && src[i].startTick - t <= together) group.push(src[i++]);
 
     sounding = sounding.filter((n) => n.startTick + n.durTicks - t > legato);
     const top = group.reduce((a, b) => (b.pitch > a.pitch || (b.pitch === a.pitch && b.durTicks > a.durTicks) ? b : a));
@@ -195,7 +203,9 @@ export function skyline(notes, ppq) {
     if (top.pitch >= heldMax) {
       const prev = melody[melody.length - 1];
       if (prev && prev.durTicks > t - prev.startTick) prev.durTicks = t - prev.startTick;
-      melody.push({ pitch: top.pitch, startTick: t, durTicks: top.durTicks });
+      const note = { pitch: top.pitch, startTick: t, durTicks: top.durTicks };
+      if (chords) note.pitches = [...new Set(group.map((n) => n.pitch))].sort((a, b) => a - b);
+      melody.push(note);
     }
     sounding.push(...group);
   }
@@ -286,6 +296,18 @@ export function getPart(midi, id) {
 export function extractMelody(midi, partId) {
   const part = getPart(midi, partId);
   return part ? part.melody : [];
+}
+
+/**
+ * The part as a line of chords: like `extractMelody`, but each note also carries
+ * `pitches`, everything that starts with it (see `skyline`). Single notes have a
+ * one-element `pitches`. The top of `pitches` is `pitch`.
+ */
+export function extractChords(midi, partId) {
+  const part = getPart(midi, partId);
+  if (!part) return [];
+  part.chords ??= skyline(part.notes, midi.ppq, { chords: true });
+  return part.chords;
 }
 
 /** Id of the part most likely to be the tune, or null when the file has no pitched notes. */

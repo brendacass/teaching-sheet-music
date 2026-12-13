@@ -1,12 +1,12 @@
-import { parseMidi, listParts, getPart, extractMelody, defaultPart, songMeta } from './midi.js';
+import { parseMidi, listParts, getPart, extractMelody, extractChords, defaultPart, songMeta } from './midi.js';
 import { tempoMap, beatTicks } from './timing.js';
 import { TimedSession } from './playalong.js';
 import { Backing, timbreFor } from './backing.js';
 import { buildNotation, chooseClef, freqToMidi, noteName } from './music.js';
 import { renderStaff } from './staff.js';
 import { renderFingering } from './fingering.js';
-import { INSTRUMENTS } from './instruments.js';
-import { PracticeSession, autoOctaveShift } from './practice.js';
+import { INSTRUMENTS, chordFingering } from './instruments.js';
+import { PracticeSession, autoOctaveShift, chordTargets } from './practice.js';
 import { MicListener, MidiInput, playTone, getAudioContext, unlockAudio, installAudioUnlock, audioState } from './audio.js';
 
 const $ = (id) => document.getElementById(id);
@@ -49,7 +49,24 @@ const state = {
   play: null, // { session, backing, t0, end, ... } while a play-along is running
 };
 
+// Chords are shown (and asked for) only on instruments that can sound several notes at once.
+const chordsWanted = () => $('chords-on').checked && !!state.instrument.polyphonic;
+
+/** Every pitch in the melody line, chords included. */
+const allPitches = () => state.melody.flatMap((n) => n.pitches ?? [n.pitch]);
+
+/** A microphone hears one note at a time, so with only a mic a chord is judged on its top note. */
+const topOnly = () => !!state.mic && !state.midiIn;
+
 // ---------- Setup ----------
+
+/** Chords need an instrument that can play them; say so rather than silently ignoring the box. */
+function updateChordsControl() {
+  const ok = !!state.instrument.polyphonic;
+  $('chords-on').disabled = !ok;
+  $('chords-label').title = ok ? 'Show every note that sounds together, and ask for all of them'
+    : `${state.instrument.name} plays one note at a time, so only the melody (the top note of each chord) is used`;
+}
 
 function initInstrumentSelect() {
   const sel = $('instrument-select');
@@ -59,7 +76,8 @@ function initInstrumentSelect() {
   sel.addEventListener('change', () => {
     state.instrument = INSTRUMENTS[sel.value];
     store.set('instrument', sel.value);
-    state.octaveShift = autoOctaveShift(state.melody.map((n) => n.pitch), state.instrument);
+    updateChordsControl();
+    if (state.partId) { selectPart(state.partId); return; } // the line may gain or lose its chords
     rebuild();
   });
 }
@@ -122,8 +140,8 @@ function loadMidi(buffer, title) {
 function selectPart(id) {
   state.partId = id;
   $('track-select').value = id;
-  state.melody = extractMelody(state.midi, id);
-  state.octaveShift = autoOctaveShift(state.melody.map((n) => n.pitch), state.instrument);
+  state.melody = chordsWanted() ? extractChords(state.midi, id) : extractMelody(state.midi, id);
+  state.octaveShift = autoOctaveShift(allPitches(), state.instrument);
   rebuild();
 }
 
@@ -138,17 +156,19 @@ function rebuild() {
     writtenOffset: inst.writtenOffset,
     octaveShift: state.octaveShift,
   });
-  state.clef = chooseClef(state.notation.notes.map((n) => n.written), inst.clefs);
-  state.session = new PracticeSession(state.notation.notes, { ignoreOctave: $('ignore-octave').checked });
+  state.clef = chooseClef(state.notation.notes.flatMap((n) => n.chord.map((c) => c.written)), inst.clefs);
+  state.session = new PracticeSession(state.notation.notes, { ignoreOctave: $('ignore-octave').checked, topOnly: topOnly() });
   state.played = null;
   $('played-name').textContent = '—';
   $('played-name').className = 'readout-note';
   $('played-sub').textContent = '';
   $('oct-value').value = state.octaveShift > 0 ? `+${state.octaveShift}` : String(state.octaveShift);
   $('song-title').textContent = state.title;
-  const outOfRange = state.notation.notes.filter((n) => n.written < inst.range[0] || n.written > inst.range[1]).length;
+  const outOfRange = state.notation.notes.filter((n) => n.chord.some((c) => c.written < inst.range[0] || c.written > inst.range[1])).length;
+  const chordCount = state.notation.notes.filter((n) => n.chord.length > 1).length;
   $('song-info').textContent = [
     `${state.notation.notes.length} notes`,
+    chordCount ? `${chordCount} chord${chordCount > 1 ? 's' : ''}` : '',
     `${state.meta.timeSig.num}/${state.meta.timeSig.den}`,
     `♩ = ${state.meta.bpm}`,
     outOfRange ? `⚠ ${outOfRange} note${outOfRange > 1 ? 's' : ''} outside ${inst.name} range` : '',
@@ -167,6 +187,7 @@ function render() {
     current: session.index,
     results: session.results,
     played: state.played,
+    got: session.gotPitches,
   });
   const scroller = $('staff-scroll');
   scroller.innerHTML = svg;
@@ -180,11 +201,18 @@ function render() {
   const exp = session.expected;
   const inst = state.instrument;
   $('expected-name').textContent = exp ? exp.name : '✓';
-  $('expected-sub').textContent = exp && inst.writtenOffset !== 0 ? `sounds as ${exp.soundingName}` : '';
+  const partial = !!exp && exp.pitches.length > 1 && session.topOnly;
+  $('expected-sub').textContent = [
+    exp && inst.writtenOffset !== 0 ? `sounds as ${exp.soundingName}` : '',
+    partial ? `chord: the microphone hears one note, so play the top one (${exp.chord[exp.chord.length - 1].name})` : '',
+  ].filter(Boolean).join(' · ');
   $('fingering-title').textContent = inst.name;
 
   if (exp) {
-    const f = renderFingering(inst.fingering(exp.written));
+    // Show the whole chord, or just its top note when only that is being judged.
+    const written = (session.topOnly ? exp.chord.slice(-1) : exp.chord).map((c) => c.written);
+    const done = session.gotPitches.map((p) => p - inst.writtenOffset);
+    const f = renderFingering(chordFingering(inst, written), done);
     $('fingering').innerHTML = f.svg;
     $('fingering-caption').textContent = f.caption;
   } else {
@@ -232,26 +260,33 @@ function handleNote(sounding, source = 'keys') {
   if (!session || session.done || session instanceof TimedSession) return;
   const inst = state.instrument;
   const written = sounding - inst.writtenOffset;
-  const expected = session.expected;
+  const remaining = session.remaining; // before this note is counted
   const result = session.play(sounding);
   const name = noteName(written, state.notation.preferFlats);
   const playedEl = $('played-name');
   playedEl.textContent = name;
-  playedEl.className = `readout-note ${result === 'correct' ? 'correct' : 'wrong'}`;
+  playedEl.className = `readout-note ${result === 'wrong' ? 'wrong' : 'correct'}`;
   $('played-sub').textContent = inst.writtenOffset !== 0 ? `sounds as ${noteName(sounding, state.notation.preferFlats)}` : '';
 
-  if (result === 'correct') {
-    state.played = null;
-    setFeedback(`✓ ${name}`, 'good');
-  } else {
+  if (result === 'wrong') {
     state.played = { written, correct: false };
-    const diff = sounding - expected.sounding;
-    const hint = Math.abs(diff) % 12 === 0
-      ? 'right note, wrong octave'
-      : diff > 0 ? 'too high' : 'too low';
-    setFeedback(`✗ ${name} — ${hint}. Looking for ${expected.name}.`, 'bad');
+    setFeedback(`✗ ${name} — ${wrongHint(sounding, remaining)}.`, 'bad');
+  } else {
+    state.played = null;
+    setFeedback(result === 'partial' ? `✓ ${name} — ${moreToPlay(session.remaining.length)}` : `✓ ${name}`, 'good');
   }
   render();
+}
+
+const moreToPlay = (n) => `${n} more note${n === 1 ? '' : 's'} in the chord`;
+
+/** "too high" and so on, measured against the nearest pitch still wanted. */
+function wrongHint(sounding, remaining) {
+  const near = remaining.reduce((a, b) => (Math.abs(b - sounding) < Math.abs(a - sounding) ? b : a), remaining[0]);
+  const diff = sounding - near;
+  const hint = Math.abs(diff) % 12 === 0 ? 'right note, wrong octave' : diff > 0 ? 'too high' : 'too low';
+  const names = remaining.map((p) => noteName(p - state.instrument.writtenOffset, state.notation.preferFlats)).join(' + ');
+  return `${hint}. Looking for ${names}`;
 }
 
 let lastDiag = 0;
@@ -311,11 +346,21 @@ function onFrame({ midi, cents, ...rest }) {
   $('live-name').textContent = `Hearing: ${noteName(written, state.notation?.preferFlats)} (${sign}${cents} cents)`;
 }
 
+/** The inputs in use decide whether a chord is judged whole or by its top note; redraw if that changed. */
+function syncTopOnly() {
+  const session = state.session;
+  if (!(session instanceof PracticeSession) || session.topOnly === topOnly()) return;
+  session.topOnly = topOnly();
+  session.got = new Set(); // pitches already played were judged under the old rule
+  render();
+}
+
 async function toggleMic() {
   const btn = $('mic-btn');
   if (state.mic) {
     state.mic.stop();
     state.mic = null;
+    syncTopOnly();
     btn.textContent = '🎤 Start listening';
     btn.classList.remove('listening');
     $('input-status').textContent = 'Not listening.';
@@ -337,6 +382,7 @@ async function toggleMic() {
     return;
   }
   state.mic = mic;
+  syncTopOnly();
   $('diag').open = true;
   $('diag-device').textContent = `Input: ${mic.deviceName} · ${mic.sampleRate} Hz sample rate`;
   btn.textContent = '■ Stop listening';
@@ -349,6 +395,7 @@ async function toggleMidi() {
   if (state.midiIn) {
     state.midiIn.stop();
     state.midiIn = null;
+    syncTopOnly();
     btn.textContent = '🎹 Use MIDI keyboard';
     $('input-status').textContent = 'MIDI keyboard disconnected.';
     return;
@@ -372,6 +419,7 @@ async function toggleMidi() {
     return;
   }
   state.midiIn = midiIn;
+  syncTopOnly();
   btn.textContent = '🎹 Stop MIDI';
 }
 
@@ -379,7 +427,8 @@ function hearNote() {
   const exp = state.session?.expected;
   if (!exp) return;
   unlockAudio();
-  const ms = playTone(exp.sounding);
+  let ms = 0;
+  for (const p of chordTargets(exp, state.session.topOnly)) ms = playTone(p);
   if (state.mic) state.mic.mute(ms + 150);
 }
 
@@ -413,14 +462,14 @@ function startPlay() {
   // render() reads its name, written pitch and fingering from `session.expected`.
   const session = new TimedSession(
     state.notation.notes.map((n, i) => ({ ...n, start: sec(state.melody[i].startTick), dur: span(state.melody[i]) })),
-    { ignoreOctave: $('ignore-octave').checked },
+    { ignoreOctave: $('ignore-octave').checked, topOnly: topOnly() },
   );
 
   // What they hear: the other parts (and optionally the melody itself) at concert pitch.
   const parts = listParts(midi);
-  const voice = (part, notes, program) => notes.map((n) => ({
-    time: sec(n.startTick), pitch: n.pitch, dur: span(n), velocity: n.velocity, timbre: timbreFor(program ?? part.program),
-  }));
+  const voice = (part, notes, program) => notes.flatMap((n) => (n.pitches ?? [n.pitch]).map((pitch) => ({
+    time: sec(n.startTick), pitch, dur: span(n), velocity: n.velocity, timbre: timbreFor(program ?? part.program),
+  })));
   const events = [];
   if ($('backing-on').checked) {
     for (const p of parts) if (p.id !== state.partId) events.push(...voice(p, p.notes));
@@ -500,17 +549,16 @@ function handleTimedNote(sounding, source) {
     playedEl.className = 'readout-note';
     return;
   }
-  const correct = res.result === 'correct';
-  playedEl.className = `readout-note ${correct ? 'correct' : 'wrong'}`;
-  if (correct) {
+  playedEl.className = `readout-note ${res.result === 'wrong' ? 'wrong' : 'correct'}`;
+  if (res.result === 'partial') {
+    state.played = null;
+    setFeedback(`✓ ${name} — ${moreToPlay(p.session.remaining(res.index).length)}`, 'good');
+  } else if (res.result === 'correct') {
     state.played = null;
     setFeedback(res.timing === 'on time' ? `✓ ${name}` : `✓ ${name} — ${res.timing}`, res.timing === 'on time' ? 'good' : '');
   } else {
     state.played = { written, correct: false };
-    const target = state.notation.notes[res.index];
-    const diff = sounding - target.sounding;
-    const hint = Math.abs(diff) % 12 === 0 ? 'right note, wrong octave' : diff > 0 ? 'too high' : 'too low';
-    setFeedback(`✗ ${name} — ${hint}. Looking for ${target.name}.`, 'bad');
+    setFeedback(`✗ ${name} — ${wrongHint(sounding, p.session.remaining(res.index))}.`, 'bad');
   }
   render();
 }
@@ -585,6 +633,13 @@ function wire() {
   $('track-select').addEventListener('change', (e) => selectPart(e.target.value));
   $('oct-up').addEventListener('click', () => { state.octaveShift = Math.min(3, state.octaveShift + 1); rebuild(); });
   $('oct-down').addEventListener('click', () => { state.octaveShift = Math.max(-3, state.octaveShift - 1); rebuild(); });
+  const chords = $('chords-on');
+  chords.checked = store.get('chords', '1') === '1';
+  chords.addEventListener('change', () => {
+    store.set('chords', chords.checked ? '1' : '0');
+    if (state.partId) selectPart(state.partId);
+  });
+  updateChordsControl();
   $('ignore-octave').addEventListener('change', (e) => {
     if (state.session) state.session.ignoreOctave = e.target.checked;
   });

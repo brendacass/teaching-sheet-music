@@ -123,3 +123,46 @@ test('version changes whenever the drawn state can have changed; restart resets'
   assert.equal(s.index, 0);
   assert.equal(s.summary().missed, 0);
 });
+
+// A quarter-note chord on beat 1 (C E G), then a single note.
+const chordLine = () => [
+  { sounding: 67, pitches: [60, 64, 67], start: 0, dur: 0.6 },
+  { sounding: 62, start: 0.6, dur: 0.6 },
+];
+
+test('a chord is correct once every pitch is played inside its window', () => {
+  const s = new TimedSession(chordLine());
+  assert.deepEqual(s.play(64, 0.00), { result: 'partial', index: 0, offset: 0 });
+  assert.equal(s.results[0].status, 'pending');
+  assert.deepEqual(s.gotPitches, [64]);
+  assert.equal(s.play(60, 0.02).result, 'partial');
+  const last = s.play(67, 0.04);
+  assert.equal(last.result, 'correct');
+  assert.equal(last.timing, 'on time');
+  near(last.offset, 0.02); // the average of 0, 0.02 and 0.04
+  assert.equal(s.index, 1);
+  assert.equal(s.mistakes, 0);
+});
+
+test('a chord with a pitch missing when its window closes is marked wrong', () => {
+  const s = new TimedSession(chordLine());
+  s.play(60, 0);
+  s.play(64, 0.01);
+  s.update(0.6 + 1); // window long closed
+  assert.equal(s.results[0].status, 'wrong');
+  assert.equal(s.summary().wrong, 1);
+});
+
+test('a wrong pitch against a chord is a mistake and the right ones still count', () => {
+  const s = new TimedSession(chordLine());
+  assert.equal(s.play(61, 0).result, 'wrong');
+  assert.equal(s.mistakes, 1);
+  assert.equal(s.play(60, 0.01).result, 'partial');
+  assert.deepEqual(s.remaining(0), [64, 67]);
+});
+
+test('top-only judging asks a chord for its top pitch alone', () => {
+  const s = new TimedSession(chordLine(), { topOnly: true });
+  assert.deepEqual(s.targets(0), [67]);
+  assert.equal(s.play(67, 0).result, 'correct');
+});

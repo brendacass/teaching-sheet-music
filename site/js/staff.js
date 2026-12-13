@@ -9,9 +9,11 @@ const HEIGHT = 220;
 
 const y = (pos) => BOTTOM - pos * STEP;
 
-function ledgerLines(x, pos, cls) {
+const HEAD_SHIFT = 11.6; // a notehead's width: where a displaced head sits beside the stem
+
+function ledgerLines(x, pos, cls, left = 0, right = 0) {
   let out = '';
-  const line = (p) => `<line class="${cls}" x1="${x - 11}" x2="${x + 11}" y1="${y(p)}" y2="${y(p)}"/>`;
+  const line = (p) => `<line class="${cls}" x1="${x - 11 - left}" x2="${x + 11 + right}" y1="${y(p)}" y2="${y(p)}"/>`;
   for (let p = -2; p >= pos; p -= 2) out += line(p);
   for (let p = 10; p <= pos; p += 2) out += line(p);
   return out;
@@ -22,13 +24,13 @@ function noteHead(x, pos, hollow, cls) {
   return `<ellipse class="${cls} ${hollow ? 'hollow' : ''}" cx="${x}" cy="${cy}" rx="6.4" ry="4.6" transform="rotate(-20 ${x} ${cy})"/>`;
 }
 
-function stemAndFlags(x, pos, type, cls) {
+/** One stem for the whole chord, from its near head to 35px past its far head, plus flags. */
+function stemAndFlags(x, lo, hi, up, type, cls) {
   if (type === 'whole') return '';
-  const up = pos < 4;
-  const cy = y(pos);
   const sx = up ? x + 5.8 : x - 5.8;
-  const tip = up ? cy - 35 : cy + 35;
-  let out = `<line class="stem ${cls}" x1="${sx}" x2="${sx}" y1="${cy}" y2="${tip}"/>`;
+  const from = y(up ? lo : hi);
+  const tip = up ? y(hi) - 35 : y(lo) + 35;
+  let out = `<line class="stem ${cls}" x1="${sx}" x2="${sx}" y1="${from}" y2="${tip}"/>`;
   const flags = type === 'eighth' ? 1 : type === 'sixteenth' ? 2 : 0;
   for (let i = 0; i < flags; i++) {
     const fy = up ? tip + i * 8 : tip - i * 8;
@@ -41,7 +43,46 @@ function stemAndFlags(x, pos, type, cls) {
 }
 
 function accidentalGlyph(x, pos, glyph, cls) {
-  return `<text class="accidental ${cls}" x="${x - 19}" y="${y(pos) + 6}">${glyph}</text>`;
+  return `<text class="accidental ${cls}" x="${x}" y="${y(pos) + 6}">${glyph}</text>`;
+}
+
+/**
+ * Where everything in one note or chord goes, relative to its x. Heads that sit a
+ * step or less apart would overlap, so the one further from the stem's far end
+ * moves to the other side of the stem. Accidentals stack in columns leftwards,
+ * a new column whenever one would touch the one above it.
+ * @returns {{ heads:{pos,chord,dx}[], lo, hi, up, accidentals:{pos,glyph,dx}[], left, right, columns }}
+ */
+function noteGeometry(n, clef) {
+  const chord = n.chord || [{ spelled: n.spelled, accidental: n.accidental }];
+  const heads = chord
+    .map((c) => ({ pos: staffPosition(c.spelled, clef), chord: c, dx: 0 }))
+    .sort((p, q) => p.pos - q.pos);
+  const lo = heads[0].pos;
+  const hi = heads[heads.length - 1].pos;
+  const up = 4 - lo > hi - 4; // stem up when the chord sits mostly below the middle line
+
+  // Walk away from the stem's attached end; a head touching the previous one is displaced.
+  const order = up ? heads : [...heads].reverse();
+  let prev = null;
+  for (const h of order) {
+    if (prev && Math.abs(h.pos - prev.pos) <= 1 && prev.dx === 0) h.dx = up ? HEAD_SHIFT : -HEAD_SHIFT;
+    prev = h;
+  }
+  const left = heads.some((h) => h.dx < 0) ? HEAD_SHIFT : 0;
+  const right = heads.some((h) => h.dx > 0) ? HEAD_SHIFT : 0;
+
+  // Accidentals, highest first; reuse the nearest column that has room.
+  const columns = [];
+  const accidentals = [];
+  for (const h of [...heads].reverse()) {
+    if (!h.chord.accidental) continue;
+    let col = columns.findIndex((lastPos) => lastPos - h.pos >= 6);
+    if (col < 0) col = columns.length;
+    columns[col] = h.pos;
+    accidentals.push({ pos: h.pos, glyph: h.chord.accidental, dx: -19 - left - col * 10 });
+  }
+  return { heads, lo, hi, up, accidentals, left, right, columns: columns.length };
 }
 
 /**
@@ -60,10 +101,11 @@ function layout(notation, clef, current) {
       x += 18;
       lastMeasure = n.measure;
     }
-    if (n.accidental) x += 10;
+    const g = noteGeometry(n, clef);
+    if (g.columns) x += 10 * g.columns + g.left;
     x += 10;
     xs.push(x);
-    x += 26 + 14 * Math.sqrt(n.beats);
+    x += 26 + g.right + 14 * Math.sqrt(n.beats);
     if (i === current) x += 34;
   });
   bars.push(x + 6);
@@ -72,11 +114,12 @@ function layout(notation, clef, current) {
 
 /**
  * @param notation   output of buildNotation()
- * @param state      { clef, current, results:[{status}], played:{written,correct}|null }
+ * @param state      { clef, current, results:[{status}], played:{written,correct}|null,
+ *                     got?: pitches of the current chord already played (drawn green) }
  * @returns {{ svg: string, currentX: number }}
  */
 export function renderStaff(notation, state) {
-  const { clef, current, results, played } = state;
+  const { clef, current, results, played, got = [] } = state;
   const { xs, bars, width, keyGlyphs } = layout(notation, clef, current);
   let s = `<svg class="staff" xmlns="http://www.w3.org/2000/svg" width="${width}" height="${HEIGHT}" viewBox="0 0 ${width} ${HEIGHT}" role="img" aria-label="Sheet music">`;
 
@@ -112,18 +155,27 @@ export function renderStaff(notation, state) {
   });
 
   notation.notes.forEach((n, i) => {
-    const pos = staffPosition(n.spelled, clef);
+    const g = noteGeometry(n, clef);
     const x = xs[i];
     const status = i === current ? 'current' : results[i] ? results[i].status : 'pending';
     const cls = `note ${status}`;
     s += `<g class="${cls}" data-index="${i}">`;
-    s += ledgerLines(x, pos, 'ledger');
-    if (n.accidental) s += accidentalGlyph(x, pos, n.accidental, '');
-    s += noteHead(x, pos, n.type === 'whole' || n.type === 'half', '');
-    s += stemAndFlags(x, pos, n.type, '');
+    s += ledgerLines(x, g.lo, 'ledger', g.left, g.right) + (g.hi > g.lo ? ledgerLines(x, g.hi, 'ledger', g.left, g.right) : '');
+    for (const a of g.accidentals) s += accidentalGlyph(x + a.dx, a.pos, a.glyph, '');
+    const hollow = n.type === 'whole' || n.type === 'half';
+    for (const h of g.heads) {
+      const done = i === current && got.includes(h.chord.sounding);
+      s += noteHead(x + h.dx, h.pos, hollow, done ? 'got' : '');
+    }
+    s += stemAndFlags(x, g.lo, g.hi, g.up, n.type, '');
     for (let d = 0; d < n.dots; d++) {
-      const dotPos = pos % 2 === 0 ? pos + 1 : pos; // dots sit in spaces
-      s += `<circle class="dot" cx="${x + 11 + d * 5}" cy="${y(dotPos)}" r="1.9"/>`;
+      const dotted = new Set();
+      for (const h of g.heads) {
+        const dotPos = h.pos % 2 === 0 ? h.pos + 1 : h.pos; // dots sit in spaces
+        if (dotted.has(dotPos)) continue;
+        dotted.add(dotPos);
+        s += `<circle class="dot" cx="${x + 11 + g.right + d * 5}" cy="${y(dotPos)}" r="1.9"/>`;
+      }
     }
     if (i === current) {
       s += `<text class="label expected-label" x="${x}" y="${HEIGHT - 26}">${n.name}</text>`;
@@ -141,7 +193,7 @@ export function renderStaff(notation, state) {
     s += `<g class="${cls}">`;
     s += ledgerLines(x, pos, 'ledger');
     if (sp.alter !== keyAlterations(notation.keySf)[sp.letter]) {
-      s += accidentalGlyph(x, pos, ACCIDENTAL_GLYPH[sp.alter], '');
+      s += accidentalGlyph(x - 19, pos, ACCIDENTAL_GLYPH[sp.alter], '');
     }
     s += noteHead(x, pos, false, '');
     s += `<text class="label" x="${x + 4}" y="${HEIGHT - 8}">${noteName(played.written, preferFlats)}</text>`;

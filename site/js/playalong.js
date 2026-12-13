@@ -4,19 +4,21 @@
 // It exposes the same read interface as PracticeSession (index, results, expected,
 // done, mistakes) so the staff and readout code can draw either kind.
 
-import { pitchMatches } from './practice.js';
+import { pitchMatches, chordTargets } from './practice.js';
 
 /** Window around each note's start, in seconds, in which a played note can count for it. */
 export const WINDOW = { min: 0.08, max: 0.3, fractionOfGap: 0.4, onTimeFraction: 0.5 };
 
 export class TimedSession {
   /**
-   * @param {{sounding:number, start:number, dur:number}[]} notes  in order; start/dur in
-   *        seconds on the session clock (0 = first beat of the song)
+   * @param {{sounding:number, pitches?:number[], start:number, dur:number}[]} notes  in order;
+   *        start/dur in seconds on the session clock (0 = first beat of the song). A chord
+   *        (`pitches`) is right when every pitch is played inside the note's window.
    */
-  constructor(notes, { ignoreOctave = false } = {}) {
+  constructor(notes, { ignoreOctave = false, topOnly = false } = {}) {
     this.notes = notes;
     this.ignoreOctave = ignoreOctave;
+    this.topOnly = topOnly; // judge chords on their top pitch alone
     // The window is a fraction of the gap to the nearest neighbour, so fast passages
     // get a tighter window and a note can never be claimed by a distant neighbour.
     this.tol = notes.map((n, i) => {
@@ -30,7 +32,7 @@ export class TimedSession {
   }
 
   restart() {
-    this.results = this.notes.map(() => ({ status: 'pending', attempts: 0 }));
+    this.results = this.notes.map(() => ({ status: 'pending', attempts: 0, got: [], offsets: [] }));
     this.mistakes = 0;
     this.extras = 0;
     this.version = 0; // bumps whenever anything drawn could have changed
@@ -45,6 +47,13 @@ export class TimedSession {
 
   get done() { return this.index >= this.notes.length; }
   get expected() { return this.done ? null : this.notes[this.index]; }
+
+  /** What the player has to produce for note `i` (default: the current one). */
+  targets(i = this.index) { return i < this.notes.length ? chordTargets(this.notes[i], this.topOnly) : []; }
+  /** Chord pitches of note `i` still to play. */
+  remaining(i = this.index) { return this.targets(i).filter((t) => !this.results[i].got.includes(t)); }
+  /** Chord pitches of the current note already played. */
+  get gotPitches() { return this.done ? [] : this.results[this.index].got; }
 
   /** Close the window of every note whose time has passed: unplayed -> missed, misplayed -> wrong. */
   update(now) {
@@ -62,7 +71,8 @@ export class TimedSession {
   /**
    * Register a played note onset at time `now` (seconds on the session clock,
    * already corrected for input latency).
-   * @returns {{result:'correct'|'wrong'|'extra', index?:number, offset?:number, timing?:string}}
+   * @returns {{result:'correct'|'partial'|'wrong'|'extra', index?:number, offset?:number, timing?:string}}
+   *          `partial`: one pitch of a chord was right and the rest are still due
    */
   play(midi, now) {
     this.update(now);
@@ -74,20 +84,25 @@ export class TimedSession {
       const offset = now - note.start;
       if (Math.abs(offset) > this.tol[i]) continue;
       if (!nearest || Math.abs(offset) < Math.abs(nearest.offset)) nearest = { index: i, offset };
-      if (pitchMatches(midi, note.sounding, this.ignoreOctave)
-          && (!nearestMatch || Math.abs(offset) < Math.abs(nearestMatch.offset))) {
-        nearestMatch = { index: i, offset };
+      const hit = this.remaining(i).find((t) => pitchMatches(midi, t, this.ignoreOctave));
+      if (hit !== undefined && (!nearestMatch || Math.abs(offset) < Math.abs(nearestMatch.offset))) {
+        nearestMatch = { index: i, offset, hit };
       }
     }
     this.version++;
     if (nearestMatch) {
-      const { index, offset } = nearestMatch;
+      const { index, offset, hit } = nearestMatch;
       const r = this.results[index];
       r.attempts++;
+      r.got.push(hit);
+      r.offsets.push(offset);
+      if (this.remaining(index).length) return { result: 'partial', index, offset };
+      // Timing of a chord is how far, on average, its notes were from the beat.
+      const mean = r.offsets.reduce((a, b) => a + b, 0) / r.offsets.length;
       r.status = 'correct';
-      r.offset = offset;
-      r.timing = Math.abs(offset) <= this.tol[index] * WINDOW.onTimeFraction ? 'on time' : offset < 0 ? 'early' : 'late';
-      return { result: 'correct', index, offset, timing: r.timing };
+      r.offset = mean;
+      r.timing = Math.abs(mean) <= this.tol[index] * WINDOW.onTimeFraction ? 'on time' : mean < 0 ? 'early' : 'late';
+      return { result: 'correct', index, offset: mean, timing: r.timing };
     }
     if (nearest) {
       this.results[nearest.index].attempts++;
