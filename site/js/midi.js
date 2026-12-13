@@ -29,6 +29,35 @@ class Reader {
 }
 
 /**
+ * After a meta or sysex event running status is cleared, so a well-formed next
+ * event is a delta time followed by a status byte (>= 0x80). Used to spot meta
+ * events whose declared length is wrong.
+ */
+function startsEvent(view, pos, end) {
+  if (pos >= end) return true;
+  let p = pos;
+  for (let i = 0; ; i++) {
+    if (p >= end || i === 4) return false;
+    if (!(view.getUint8(p++) & 0x80)) break;
+  }
+  return p < end && (view.getUint8(p) & 0x80) !== 0;
+}
+
+/**
+ * Some exporters write a text meta event (track name, lyric...) whose length
+ * byte is shorter than the text. If the declared length leaves the reader in
+ * the middle of the text, extend it to the first point where a real event
+ * starts. Longer-than-declared text only; anything else is left as written.
+ */
+function repairTextLength(view, start, len, end) {
+  if (startsEvent(view, start + len, end)) return len;
+  for (let extra = 1; extra <= 32 && start + len + extra <= end; extra++) {
+    if (startsEvent(view, start + len + extra, end)) return len + extra;
+  }
+  return len;
+}
+
+/**
  * Parse a MIDI file.
  * @param {ArrayBuffer} buffer
  * @returns {{ format, ppq, tempos, timeSignatures, keySignatures, tracks }}
@@ -75,8 +104,9 @@ export function parseMidi(buffer) {
 
       if (status === 0xff) {
         const type = r.u8();
-        const mlen = r.varlen();
+        let mlen = r.varlen();
         const start = r.pos;
+        if (type >= 0x01 && type <= 0x0f) mlen = repairTextLength(r.view, start, mlen, end);
         if (type === 0x03) track.name = r.str(mlen);
         else if (type === 0x51 && mlen === 3) {
           result.tempos.push({ tick, usPerQuarter: (r.u8() << 16) | (r.u8() << 8) | r.u8() });

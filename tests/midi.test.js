@@ -162,3 +162,33 @@ test('skyline ignores lower notes that start under a held melody note but follow
     { pitch: 72, startTick: 720, durTicks: 240 },
   ]);
 });
+
+test('tolerates a text meta event whose length is shorter than its text', () => {
+  const name = [...'Banjo gDGBD'].map((c) => c.charCodeAt(0));
+  const track = [
+    0x00, 0xff, 0x03, name.length - 1, ...name, // declared length is one byte short
+    0x00, 0xc0, 105,
+    0x00, 0x90, 60, 100,
+    0x60, 0x80, 60, 0,
+    0x00, 0xff, 0x2f, 0x00,
+  ];
+  const bytes = new Uint8Array([
+    0x4d, 0x54, 0x68, 0x64, 0, 0, 0, 6, 0, 0, 0, 1, 0, 96,
+    0x4d, 0x54, 0x72, 0x6b, 0, 0, 0, track.length, ...track,
+  ]);
+  const midi = parseMidi(toBuffer(bytes));
+  assert.equal(midi.tracks[0].name, 'Banjo gDGBD');
+  assert.deepEqual(midi.tracks[0].notes.map((n) => [n.pitch, n.startTick, n.durTicks]), [[60, 0, 96]]);
+});
+
+test('leaves a correct text meta length alone', () => {
+  const name = [...'Piano'].map((c) => c.charCodeAt(0));
+  const track = [0x00, 0xff, 0x03, name.length, ...name, 0x00, 0x90, 60, 100, 0x10, 0x80, 60, 0, 0x00, 0xff, 0x2f, 0x00];
+  const bytes = new Uint8Array([
+    0x4d, 0x54, 0x68, 0x64, 0, 0, 0, 6, 0, 0, 0, 1, 0, 96,
+    0x4d, 0x54, 0x72, 0x6b, 0, 0, 0, track.length, ...track,
+  ]);
+  const midi = parseMidi(toBuffer(bytes));
+  assert.equal(midi.tracks[0].name, 'Piano');
+  assert.equal(midi.tracks[0].notes.length, 1);
+});
