@@ -232,7 +232,7 @@ export function chordFingering(inst, written) {
   if (top.kind === 'piano') return { ...top, keys: all.map((f) => f.key) };
   if (top.kind === 'fretted') {
     const chord = frettedChord(all.map((f) => (f ? f.positions : [])));
-    return { ...top, chord, missing: written.filter((_, i) => !chord[i]) };
+    return { ...top, chord, pitches: written, missing: written.filter((_, i) => !chord[i]) };
   }
   return top;
 }

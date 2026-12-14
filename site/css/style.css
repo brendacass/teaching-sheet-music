@@ -108,6 +108,9 @@ svg.staff { display: block; }
 .note ellipse, .note .flag, .note .dot, .note .accidental { fill: var(--staff); }
 .note ellipse.hollow { fill: var(--panel); stroke: var(--staff); stroke-width: 1.6; }
 .note.current ellipse, .note.current .flag, .note.current .dot, .note.current .accidental { fill: var(--accent); }
+.rest-fill { fill: var(--staff); }
+.rest-line { fill: none; stroke: var(--staff); stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
+.rest-line.thin { stroke-width: 1.8; }
 .note.current ellipse.hollow { fill: var(--panel); stroke: var(--accent); stroke-width: 2.2; }
 .note.current ellipse.got:not(.hollow) { fill: var(--good); }
 .note.current ellipse.got.hollow { stroke: var(--good); }
@@ -174,6 +177,7 @@ svg.fingering.fretted { width: 100%; max-width: 360px; }
 .hole { stroke: var(--staff); stroke-width: 1.6; }
 .hole.closed { fill: var(--accent); stroke: var(--accent); }
 .hole.open { fill: var(--panel); }
+.hole.marker.got { fill: var(--good); stroke: var(--good); }
 .hole-label { font-size: 11px; text-anchor: middle; fill: var(--muted); }
 .hole-label.small { font-size: 9px; }
 .hole-label.start { text-anchor: start; }
